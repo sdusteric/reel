@@ -1255,6 +1255,16 @@ public actor PlaybackEngine: PlayerEngine {
         return current.subtitles.eventTimes(id).map { SubtitleEventTime(start: $0.start + delay, end: $0.end + delay) }
     }
 
+    /// Plain-text cues of the selected text track on the playback clock (shifted by the delay).
+    public func subtitleCues() async -> [SubtitleCue] {
+        guard let current = session, let id = current.tracks.selectedSubtitle.trackID,
+              current.tracks.selectedSubtitleTrack?.format.isText == true else { return [] }
+        let delay = MediaTime.seconds(current.tracks.subtitleDelay)
+        return current.subtitles.cues(id).map {
+            SubtitleCue(start: $0.start + delay, end: $0.end + delay, text: $0.text)
+        }
+    }
+
     /// Shift+Right / Shift+Left: an exact seek to the start of the next or previous line.
     /// Returns the time sought to, or nil when there is no such line.
     @discardableResult

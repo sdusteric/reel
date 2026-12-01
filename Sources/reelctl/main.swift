@@ -13,7 +13,7 @@ let usage = """
                               [--psnr-samples N]
            reelctl av-sync <file> [--json] [--seeks N] [--rate R] [--seed N]
            reelctl subs <file> [--track T] [--external path] [--no-external] [--at s] [--size WxH]
-                        [--frames N] [--out png] [--dump-text] [--json]
+                        [--frames N] [--out png] [--dump-text] [--search query] [--json]
            reelctl thumbs <file> [--runs N] [--fresh-cache] [--cold] [--out-dir dir] [--decoder hw|sw|auto] [--json]
            reelctl episodes <file> [--json]
            reelctl hdr <file> [--decoder hw|sw] [--display sdr|xdr|external|headroom=X] [--display-headroom X]
@@ -30,7 +30,7 @@ let usage = """
 struct CommandArguments {
     static let valueOptions: Set<String> = [
         "--decoder", "--runs", "--seed", "--psnr-samples", "--seeks", "--rate",
-        "--track", "--external", "--at", "--size", "--frames", "--out", "--out-dir",
+        "--track", "--external", "--at", "--size", "--frames", "--out", "--out-dir", "--search",
         // M3
         "--display", "--display-headroom", "--setting", "--screenshot", "--mode", "--seconds", "--warmup", "--ops",
         "--frame", "--jobs",

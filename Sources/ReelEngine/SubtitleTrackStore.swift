@@ -159,6 +159,12 @@ public final class SubtitleTrackStore: Sendable {
         track(id)?.eventTimes ?? []
     }
 
+    public func cues(_ id: TrackID) -> [SubtitleCue] {
+        track(id)?.events.map {
+            SubtitleCue(start: $0.event.start, end: $0.event.end, text: $0.event.plainText)
+        } ?? []
+    }
+
     public func events(_ id: TrackID, at time: MediaTime) -> [SubtitleTextEvent] {
         track(id)?.events(at: time) ?? []
     }

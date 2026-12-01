@@ -310,4 +310,21 @@ func inkBounds(_ bitmap: SubtitleBitmap?, rows: Range<Int>) -> PixelRect? {
         let ratio = Double(floored) / Double(plain)
         #expect(abs(ratio - 208.0 / 144) <= 0.1 * 208 / 144, "ink \(plain) px plain, \(floored) px with the floor")
     }
+
+    @Test func storeCuesStripOverrideBlocksForSearch() {
+        let store = SubtitleTrackStore()
+        let id = TrackID.embedded(streamIndex: 2)
+        store.begin(id, header: "", format: .ass)
+        store.add([
+            SubtitleTextEvent(start: .seconds(2), end: .seconds(4), fields: "0,Default,,0,0,0,,{\\an8}Hi\\NThere"),
+            SubtitleTextEvent(start: .seconds(6), end: .seconds(8), fields: "0,Default,,0,0,0,,Plain line"),
+        ], to: id)
+
+        let cues = store.cues(id)
+        #expect(cues == [
+            SubtitleCue(start: .seconds(2), end: .seconds(4), text: "Hi\nThere"),
+            SubtitleCue(start: .seconds(6), end: .seconds(8), text: "Plain line"),
+        ])
+        #expect(SubtitleSearch.search("hi there", in: cues).map(\.start) == [.seconds(2)])
+    }
 }

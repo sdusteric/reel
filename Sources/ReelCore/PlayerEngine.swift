@@ -58,6 +58,8 @@ public protocol PlayerEngine: AnyObject, Sendable {
     /// Start and end of every known event of the selected subtitle track, sorted, for next and
     /// previous line. Empty with no text track selected.
     func subtitleEvents() async -> [SubtitleEventTime]
+    /// Start, end and plain text of every known event of the selected subtitle track, sorted.
+    func subtitleCues() async -> [SubtitleCue]
 
     // MARK: M3 (sections 7.9 and 7.11). Each has a no-op default below.
 
@@ -90,6 +92,7 @@ extension PlayerEngine {
     public func setLoop(_ loop: LoopState) async {}
     public func thumbnail(at time: MediaTime) async -> ThumbnailImage? { nil }
     public func subtitleEvents() async -> [SubtitleEventTime] { [] }
+    public func subtitleCues() async -> [SubtitleCue] { [] }
     public func setOccluded(_ occluded: Bool) async {}
     public func setPointerRecent(_ recent: Bool) async {}
     public func setOutputDevice(_ uid: String?) async {}

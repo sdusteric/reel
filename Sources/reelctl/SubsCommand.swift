@@ -97,6 +97,7 @@ enum SubsCommand {
         var out: String?
         var text: String?
         var events: [EventRow]?
+        var matches: [EventRow]?
 
         enum CodingKeys: String, CodingKey {
             case file, tracks, selected, reason, charset
@@ -112,7 +113,7 @@ enum SubsCommand {
             case fontSubstitutions = "font_substitutions"
             case libassLog = "libass_log"
             case renderMs = "render_ms"
-            case out, text, events
+            case out, text, events, matches
         }
     }
 
@@ -302,6 +303,12 @@ enum SubsCommand {
         let events = stored.events.map(\.event)
         report.events = events.map { EventRow(start: $0.start.seconds, end: $0.end.seconds, text: $0.plainText) }
         report.text = events.map(\.plainText).joined(separator: "\n")
+        if let query = arguments.options["--search"] {
+            let cues = store.cues(track.id)
+            report.matches = SubtitleSearch.search(query, in: cues).map {
+                EventRow(start: $0.start.seconds, end: $0.end.seconds, text: $0.text)
+            }
+        }
         guard let at else { return }
 
         let renderer = try SubtitleRenderer()
@@ -421,5 +428,11 @@ enum SubsCommand {
             }
         }
         if let text = report.text { print(text) }
+        if let matches = report.matches {
+            print("matches: \(matches.count)")
+            for match in matches {
+                print(String(format: "  %.3f -> %.3f  %@", match.start, match.end, match.text))
+            }
+        }
     }
 }
