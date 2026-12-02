@@ -83,9 +83,17 @@ public struct PlayerSceneView<Surface: View>: View {
                         .onTapGesture { model.closeVideoInfo() }
                         .frame(width: size.width, height: size.height)
                 }
+                if model.subtitleSearchVisible {
+                    // A click anywhere else closes Subtitle Search and does nothing more.
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { model.closeSubtitleSearch() }
+                        .frame(width: size.width, height: size.height)
+                }
                 if !showsEmptyState, model.problem == nil || model.hasMedia {
                     chrome(in: size, frame: frame)
                 }
+                subtitleSearch(in: size)
                 videoInfo(in: size)
                 failureCard(in: size)
                 OSDView(model: model)
@@ -102,6 +110,18 @@ public struct PlayerSceneView<Surface: View>: View {
             .onPreferenceChange(TagMidXKey.self) { tagMidX = $0 }
         }
         .background(Color.black)
+    }
+
+    private func subtitleSearch(in size: CGSize) -> some View {
+        ZStack(alignment: .top) {
+            if model.subtitleSearchVisible {
+                SubtitleSearchBar(model: model)
+                    .padding(.top, VideoInfoPanel.topInset)
+                    .transition(Motion.panelTransition(reduceMotion: reduceMotion, anchor: .top))
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .top)
+        .animation(reduceMotion ? Motion.reduced : Motion.easeOut(0.16), value: model.subtitleSearchVisible)
     }
 
     /// Video Info at the top right, 20 pt from the edge and 48 pt from the top (design 9.13).

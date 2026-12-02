@@ -55,6 +55,7 @@ public enum DefaultInputConf {
     R add sub-pos +1
     t add sub-pos +1
     v cycle sub-visibility
+    / script-message reel-subtitle-search
 
     # Audio delay (M2)
     Shift+( add audio-delay 0.5

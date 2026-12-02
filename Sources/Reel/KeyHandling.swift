@@ -62,6 +62,13 @@ enum KeyHandling {
     /// Info take Esc, then the next-episode card takes Return and Esc (design 9.7, 9.8, 9.13).
     @discardableResult
     static func handle(_ event: NSEvent, map: InputMap, model: PlayerModel, target: PlayerCommandTarget) -> Bool {
+        if model.subtitleSearchVisible {
+            if event.keyCode == 53 {
+                model.closeSubtitleSearch()
+                return true
+            }
+            return false
+        }
         guard let chord = chord(for: event) else { return false }
         if handleOverlayKey(chord, model: model) { return true }
         guard let action = map.action(for: chord) else { return false }
@@ -176,6 +183,8 @@ enum KeyHandling {
         // The M3 rows of section 10.
         case .addSubtitleFile:
             model.addSubtitleFile()
+        case .subtitleSearch:
+            model.openSubtitleSearch()
         case .videoInfo:
             model.toggleVideoInfo()
         }

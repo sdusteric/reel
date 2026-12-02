@@ -27,4 +27,8 @@ import Testing
         #expect(SubtitleSearch.nextMatch("cafe", after: .seconds(14), in: cues, wrap: true)?.start == .seconds(1))
         #expect(SubtitleSearch.nextMatch("cafe", after: .seconds(14), in: cues, wrap: false) == nil)
     }
+
+    @Test func standardInputMapBindsSlashToSubtitleSearch() {
+        #expect(InputMap.standard.action(for: KeyChord(character: "/")) == .subtitleSearch)
+    }
 }

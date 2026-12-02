@@ -56,6 +56,8 @@ public enum InputAction: Sendable, Hashable {
     case videoInfo
     /// Add Subtitle File (Shift+Cmd+O): `script-message reel-add-subtitle-file`.
     case addSubtitleFile
+    /// In-player subtitle search (`/`): `script-message reel-subtitle-search`.
+    case subtitleSearch
     /// Unbinds the key (`ignore` in input.conf).
     case ignore
 }
@@ -381,6 +383,7 @@ public struct InputMap: Sendable, Hashable {
         case "reel-settings": return .success(.showSettings)
         case "reel-video-info": return .success(.videoInfo)
         case "reel-add-subtitle-file": return .success(.addSubtitleFile)
+        case "reel-subtitle-search": return .success(.subtitleSearch)
         case "reel-window-scale":
             guard args.count == 2 else { return .failure(.badArguments("reel-window-scale")) }
             if args[1] == "fit" { return .success(.windowScale(.fitScreen)) }

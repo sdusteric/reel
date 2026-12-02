@@ -30,6 +30,7 @@ final class FakeEngine: PlayerEngine {
         case loop(LoopState)
         case thumbnail(MediaTime)
         case subtitleEvents
+        case subtitleCues
         // M3
         case occluded(Bool)
         case outputDevice(String?)
@@ -48,6 +49,8 @@ final class FakeEngine: PlayerEngine {
         var thumbnails: [ThumbnailImage] = []
         /// Returned by `subtitleEvents()`.
         var subtitleEvents: [SubtitleEventTime] = []
+        /// Returned by `subtitleCues()`.
+        var subtitleCues: [SubtitleCue] = []
         /// Answer track, rate and loop commands with the matching events.
         var echoesM2Commands = true
         /// (M3) Sent after `.opened`; nil sends none.
@@ -235,6 +238,11 @@ final class FakeEngine: PlayerEngine {
     func subtitleEvents() async -> [SubtitleEventTime] {
         record(.subtitleEvents)
         return options.subtitleEvents
+    }
+
+    func subtitleCues() async -> [SubtitleCue] {
+        record(.subtitleCues)
+        return options.subtitleCues
     }
 
     // MARK: M3

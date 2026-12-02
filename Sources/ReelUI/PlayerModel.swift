@@ -277,6 +277,14 @@ public final class PlayerModel {
     public internal(set) var videoDecoder: VideoDecoderKind?
     /// Video Info is open (Cmd+I, the tag).
     public internal(set) var videoInfoVisible = false
+    /// In-player subtitle search bar (`/`).
+    public internal(set) var subtitleSearchVisible = false
+    public var subtitleSearchQuery = "" {
+        didSet { updateSubtitleSearchMatches() }
+    }
+    public internal(set) var subtitleSearchCues: [SubtitleCue] = []
+    public internal(set) var subtitleSearchMatches: [SubtitleCue] = []
+    public internal(set) var subtitleSearchIndex: Int?
     /// Dropped frames, reported by the app (the engine has no per-frame event).
     public internal(set) var droppedFrames = 0
     /// Damaged regions skipped since open.
@@ -344,6 +352,7 @@ public final class PlayerModel {
     @ObservationIgnored private var posterURL: URL?
     @ObservationIgnored var shelfPosterTask: Task<Void, Never>?
     @ObservationIgnored private var noteTask: Task<Void, Never>?
+    @ObservationIgnored private var subtitleSearchTask: Task<Void, Never>?
     /// Files whose profile 5 note was shown in this session (path), so it shows once per file.
     @ObservationIgnored private var notedFiles: Set<String> = []
     @ObservationIgnored private var lastDamagedOSD: [DamageKind: TimeInterval] = [:]
@@ -539,6 +548,7 @@ public final class PlayerModel {
         title = nil
         currentURL = nil
         videoInfoVisible = false
+        closeSubtitleSearch()
         chrome.setPlaying(false)
     }
 
@@ -943,6 +953,7 @@ public final class PlayerModel {
         lastScrubTarget = nil
         restExactTarget = nil
         setPlayIntent(false)
+        closeSubtitleSearch()
         resetTrackState()
         resetM3State()
     }
@@ -1123,6 +1134,7 @@ extension PlayerModel {
 
     public func openPanel(_ panel: ControllerPanel) {
         guard hasMedia else { return }
+        closeSubtitleSearch()
         activePanel = panel
         panelHighlight = panelRows.firstIndex(where: \.isSelected)
         chrome.setPanelOpen(true)
@@ -1738,6 +1750,7 @@ extension PlayerModel {
 
     public func toggleVideoInfo() {
         guard hasMedia else { return }
+        if !videoInfoVisible { closeSubtitleSearch() }
         videoInfoVisible.toggle()
     }
 
@@ -1745,9 +1758,71 @@ extension PlayerModel {
         videoInfoVisible = false
     }
 
-    /// Esc: closes the Dolby Vision note, then Video Info. False when neither was open.
+    // MARK: Subtitle Search
+
+    public func openSubtitleSearch() {
+        guard hasMedia else { return }
+        closePanel()
+        closeVideoInfo()
+        subtitleSearchVisible = true
+        subtitleSearchTask?.cancel()
+        subtitleSearchTask = Task { [weak self] in
+            guard let self, let engine = session?.engine else { return }
+            let cues = await engine.subtitleCues()
+            guard !Task.isCancelled, subtitleSearchVisible else { return }
+            subtitleSearchCues = cues
+            updateSubtitleSearchMatches()
+        }
+    }
+
+    public func closeSubtitleSearch() {
+        subtitleSearchTask?.cancel()
+        subtitleSearchTask = nil
+        subtitleSearchVisible = false
+        if !subtitleSearchQuery.isEmpty { subtitleSearchQuery = "" }
+        subtitleSearchCues = []
+        subtitleSearchMatches = []
+        subtitleSearchIndex = nil
+    }
+
+    func waitForSubtitleSearchForTest() async {
+        await subtitleSearchTask?.value
+    }
+
+    private func updateSubtitleSearchMatches() {
+        subtitleSearchMatches = SubtitleSearch.search(subtitleSearchQuery, in: subtitleSearchCues)
+        subtitleSearchIndex = nil
+    }
+
+    public func stepSubtitleSearch(forward: Bool) {
+        guard !subtitleSearchMatches.isEmpty else { return }
+        let next: Int
+        if let current = subtitleSearchIndex, subtitleSearchMatches.indices.contains(current) {
+            next = (current + (forward ? 1 : subtitleSearchMatches.count - 1)) % subtitleSearchMatches.count
+        } else if forward {
+            let now = pendingExact ?? position
+            let threshold = now + MediaTime.milliseconds(10)
+            next = subtitleSearchMatches.firstIndex { $0.start > threshold } ?? 0
+        } else {
+            let now = pendingExact ?? position
+            next = subtitleSearchMatches.lastIndex { $0.start < now } ?? (subtitleSearchMatches.count - 1)
+        }
+        jumpToSubtitleMatch(at: next)
+    }
+
+    public func jumpToSubtitleMatch(at index: Int) {
+        guard subtitleSearchMatches.indices.contains(index) else { return }
+        subtitleSearchIndex = index
+        seek(to: subtitleSearchMatches[index].start, source: .keyboard)
+    }
+
+    /// Esc: closes subtitle search, the Dolby Vision note, then Video Info. False when none were open.
     @discardableResult
     public func dismissTransient() -> Bool {
+        if subtitleSearchVisible {
+            closeSubtitleSearch()
+            return true
+        }
         if dolbyVisionNoteVisible {
             dismissDolbyVisionNote()
             return true

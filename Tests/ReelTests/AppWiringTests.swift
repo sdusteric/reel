@@ -370,6 +370,34 @@ func makeAppModel(engines: EngineList = EngineList()) -> PlayerModel {
         KeyHandling.perform(.addSubtitleFile, model: model, target: NullCommandTarget())
         #expect(asked == 1)
     }
+
+    @Test func slashOpensSubtitleSearchAndEscClosesItWithoutInterceptingTyping() async throws {
+        let scratch = try AppScratch()
+        defer { scratch.remove() }
+        let model = makeAppModel()
+        let target = NullCommandTarget()
+        KeyHandling.perform(.subtitleSearch, model: model, target: target)
+        #expect(!model.subtitleSearchVisible, "nothing open, nothing to search")
+
+        await model.open(try scratch.makeFile("movie.mkv"))
+        await eventually("playing") { model.playbackState == .playing }
+
+        KeyHandling.perform(.subtitleSearch, model: model, target: target)
+        #expect(model.subtitleSearchVisible)
+
+        let letterEvent = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+            context: nil, characters: "q", charactersIgnoringModifiers: "q", isARepeat: false, keyCode: 12
+        ))
+        #expect(!KeyHandling.handle(letterEvent, map: .standard, model: model, target: target))
+
+        let escEvent = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+            context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53
+        ))
+        #expect(KeyHandling.handle(escEvent, map: .standard, model: model, target: target))
+        #expect(!model.subtitleSearchVisible)
+    }
 }
 
 @Suite struct OcclusionTests {
