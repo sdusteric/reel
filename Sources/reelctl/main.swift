@@ -14,6 +14,7 @@ let usage = """
            reelctl av-sync <file> [--json] [--seeks N] [--rate R] [--seed N]
            reelctl subs <file> [--track T] [--external path] [--no-external] [--at s] [--size WxH]
                         [--frames N] [--out png] [--dump-text] [--search query] [--json]
+           reelctl clip <file> --from <s> --to <s> [--out path] [--force] [--json]
            reelctl thumbs <file> [--runs N] [--fresh-cache] [--cold] [--out-dir dir] [--decoder hw|sw|auto] [--json]
            reelctl episodes <file> [--json]
            reelctl hdr <file> [--decoder hw|sw] [--display sdr|xdr|external|headroom=X] [--display-headroom X]
@@ -33,7 +34,7 @@ struct CommandArguments {
         "--track", "--external", "--at", "--size", "--frames", "--out", "--out-dir", "--search",
         // M3
         "--display", "--display-headroom", "--setting", "--screenshot", "--mode", "--seconds", "--warmup", "--ops",
-        "--frame", "--jobs",
+        "--frame", "--jobs", "--from", "--to",
     ]
 
     var positional: [String] = []
@@ -144,6 +145,8 @@ do {
         status = try await AVSyncCommand.run(parsed)
     case "subs":
         status = try await SubsCommand.run(parsed)
+    case "clip":
+        status = try await ClipCommand.run(parsed)
     case "thumbs":
         status = try await ThumbsCommand.run(parsed)
     case "episodes":

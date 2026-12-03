@@ -97,31 +97,34 @@ public struct ReelEnvironment: Sendable, Hashable {
 
     public var debugLogging: Bool { values["REEL_LOG"]?.lowercased() == "debug" }
 
+    private func directory(envKey: String, subpath: String, defaultDir: String) -> URL {
+        if let value = values[envKey], !value.isEmpty {
+            return URL(filePath: ReelPaths.expandTilde(value, environment: values), directoryHint: .isDirectory)
+        }
+        if let home = values["REEL_HOME"], !home.isEmpty {
+            return paths.home.appending(path: subpath, directoryHint: .isDirectory)
+        }
+        return ReelPaths.userHome(environment: values).appending(path: defaultDir, directoryHint: .isDirectory)
+    }
+
     /// Cmd+S folder (design section 9.12): `REEL_SCREENSHOTS` when set, else
     /// `REEL_HOME/Screenshots` when `REEL_HOME` is set (so a test or tool with a temp home never
     /// writes to ~/Pictures), else `~/Pictures/Reel`.
     public var screenshotsDirectory: URL {
-        if let value = values["REEL_SCREENSHOTS"], !value.isEmpty {
-            return URL(filePath: ReelPaths.expandTilde(value, environment: values), directoryHint: .isDirectory)
-        }
-        if let home = values["REEL_HOME"], !home.isEmpty {
-            return paths.home.appending(path: "Screenshots", directoryHint: .isDirectory)
-        }
-        return ReelPaths.userHome(environment: values).appending(path: "Pictures/Reel", directoryHint: .isDirectory)
+        directory(envKey: "REEL_SCREENSHOTS", subpath: "Screenshots", defaultDir: "Pictures/Reel")
+    }
+
+    /// Export A-B Clip folder: `REEL_CLIPS` when set, else `REEL_HOME/Clips` when `REEL_HOME` is set,
+    /// else `~/Movies/Reel`.
+    public var clipsDirectory: URL {
+        directory(envKey: "REEL_CLIPS", subpath: "Clips", defaultDir: "Movies/Reel")
     }
 
     /// Shelf's status folder (Shelf design section 14): `REEL_SHELF_STATUS` when set, else
     /// `REEL_HOME/Shelf/status` when `REEL_HOME` is set (so a test or tool with a temp home never
     /// writes the real folder), else `~/Library/Application Support/Shelf/status`.
     public var shelfStatusDirectory: URL {
-        if let value = values["REEL_SHELF_STATUS"], !value.isEmpty {
-            return URL(filePath: ReelPaths.expandTilde(value, environment: values), directoryHint: .isDirectory)
-        }
-        if let home = values["REEL_HOME"], !home.isEmpty {
-            return paths.home.appending(path: "Shelf/status", directoryHint: .isDirectory)
-        }
-        return ReelPaths.userHome(environment: values)
-            .appending(path: "Library/Application Support/Shelf/status", directoryHint: .isDirectory)
+        directory(envKey: "REEL_SHELF_STATUS", subpath: "Shelf/status", defaultDir: "Library/Application Support/Shelf/status")
     }
 
     /// `REEL_NO_THUMBNAILS=1` turns background thumbnail generation off (benches that measure

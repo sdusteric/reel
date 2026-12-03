@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var screenshots: ScreenshotSaver?
     private var nowPlaying: NowPlaying?
     private var observers: [AnyObject] = []
+    private var clipExportTask: Task<Void, Never>?
     private var isTerminating = false
     /// A file AppKit asked to open before the window existed.
     private var pendingOpen: URL?
@@ -158,6 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model, !isTerminating else { return .terminateNow }
         isTerminating = true
+        clipExportTask?.cancel()
         nowPlaying?.clear()
         Task {
             await model.shutdown()
@@ -191,7 +193,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             Task { await model.refreshEpisodes() }
         }
         episodeNavigator = navigator
-        observers.append(ModelObserver(read: { model.media?.url }, onChange: { url in
+        observers.append(ModelObserver(read: { model.media?.url }, onChange: { [weak self] url in
+            self?.clipExportTask?.cancel()
+            self?.clipExportTask = nil
             navigator.watch(fileAt: url)
         }))
 
@@ -310,6 +314,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func abLoop(_ sender: Any?) { perform(.abLoop) }
     @objc func toggleFileLoop(_ sender: Any?) { perform(.toggleFileLoop) }
 
+    @objc func exportABClip(_ sender: Any?) {
+        guard clipExportTask == nil,
+              let model,
+              let url = model.media?.url,
+              let range = model.loop.range else { return }
+        let directory = environment.clipsDirectory
+        let log = log
+        clipExportTask = Task { [weak self] in
+            defer { self?.clipExportTask = nil }
+            do {
+                let output = try await ClipExporter.exportToDirectory(source: url, range: range, directory: directory)
+                guard !Task.isCancelled, model.media?.url == url else { return }
+                log.info("clip exported to \(output.path(percentEncoded: false))")
+                model.postOSD(OSDMessage(kind: .screenshot, text: "Clip Exported", symbol: "scissors"))
+            } catch {
+                guard !Task.isCancelled, model.media?.url == url else { return }
+                log.error("clip export failed: \(error)")
+                model.postOSD(OSDMessage(kind: .screenshot, text: "Clip Export Failed", symbol: OSDMessage.warningSymbol))
+            }
+        }
+    }
+
     // MARK: Video menu
 
     @objc func scaleHalf(_ sender: Any?) { perform(.windowScale(.factor(0.5))) }
@@ -407,6 +433,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         case #selector(resetAudioDelay(_:)): return model.audioDelay != 0
         case #selector(resetSubtitleDelay(_:)): return model.subtitleDelay != 0
         case #selector(resetSpeed(_:)): return !PlaybackSpeed.isNormal(model.rate)
+        case #selector(exportABClip(_:)):
+            guard clipExportTask == nil,
+                  model.loop.range != nil,
+                  let url = model.media?.url else { return false }
+            return ClipExporter.outputFileType(for: url) != nil
         case #selector(selectSubtitleTrack(_:)), #selector(selectAudioTrack(_:)), #selector(selectVideoTrack(_:)):
             return menuItem.representedObject != nil
         default: return true

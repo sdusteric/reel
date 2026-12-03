@@ -16,14 +16,16 @@ public enum Screenshot {
         return "\(stem) \(clock).png"
     }
 
-    /// `name` in `directory`, or "<name> 2.png", "<name> 3.png" when taken.
+    /// `name` in `directory`, or `<base> 2.<ext>`, `<base> 3.<ext>` when taken.
     public static func availableURL(in directory: URL, name: String) -> URL {
         let fileManager = FileManager.default
         var url = directory.appending(path: name, directoryHint: .notDirectory)
         let base = (name as NSString).deletingPathExtension
+        let ext = (name as NSString).pathExtension
         var counter = 2
         while fileManager.fileExists(atPath: url.path(percentEncoded: false)) {
-            url = directory.appending(path: "\(base) \(counter).png", directoryHint: .notDirectory)
+            let candidate = ext.isEmpty ? "\(base) \(counter)" : "\(base) \(counter).\(ext)"
+            url = directory.appending(path: candidate, directoryHint: .notDirectory)
             counter += 1
         }
         return url

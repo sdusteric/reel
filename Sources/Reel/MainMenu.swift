@@ -70,6 +70,7 @@ enum MainMenu {
             dynamicSubmenu("Speed", kind: .speed, trackMenus: trackMenus, items: speedItems()),
             .separator(),
             item(LoopState.off.menuTitle, #selector(AppDelegate.abLoop(_:)), key: "l"),
+            item("Export A-B Clip", #selector(AppDelegate.exportABClip(_:)), key: "E"),
             item("Loop File", #selector(AppDelegate.toggleFileLoop(_:)), key: "L"),
         ]
     }
