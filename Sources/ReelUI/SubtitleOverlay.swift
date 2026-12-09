@@ -44,6 +44,9 @@ struct SubtitleOverlay: View {
         var controllerFrame: CGRect?
         var chromeVisible: Bool
         var style: SubtitleStyle
+        var hasMedia: Bool
+        var isMiniPlayerActive: Bool
+        var mediaRevision: Int
     }
 
     let model: PlayerModel
@@ -79,7 +82,10 @@ struct SubtitleOverlay: View {
             windowSize: windowSize,
             controllerFrame: controllerFrame,
             chromeVisible: model.chrome.isVisible,
-            style: model.subtitleStyle
+            style: model.subtitleStyle,
+            hasMedia: model.hasMedia,
+            isMiniPlayerActive: model.isMiniPlayerActive,
+            mediaRevision: model.mediaRevision
         )
     }
 }

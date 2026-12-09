@@ -216,6 +216,8 @@ public final class PlayerModel {
 
     public internal(set) var playbackState: PlaybackState = .idle
     public internal(set) var media: MediaInfo?
+    /// Incremented each time a file finishes opening so layout observers re-sync engine state.
+    public internal(set) var mediaRevision = 0
     /// The title shown in the title bar area. Set as soon as a file starts opening.
     public internal(set) var title: String?
     /// The playhead the UI shows. Moves at once on seek input, before any decode.
@@ -344,6 +346,7 @@ public final class PlayerModel {
     @ObservationIgnored private var thumbnailImages: [Int64: CGImage] = [:]
     @ObservationIgnored private var avoidanceTask: Task<Void, Never>?
     @ObservationIgnored private var lastAvoidance: Double?
+    @ObservationIgnored private var lastSceneLayout: (windowSize: CGSize, controllerFrame: CGRect?)?
     @ObservationIgnored private var lastScreenshot: URL?
     @ObservationIgnored private var currentURL: URL?
     /// The file the Shelf poster was made (or is being made) for.
@@ -517,6 +520,7 @@ public final class PlayerModel {
             let floor = Double(MiniPlayerGeometry.subtitleFloorHeight)
             session.send(.run { await $0.setSubtitleMinimumHeight(floor) })
         }
+        syncSubtitleAvoidance()
         if let resume = resumePosition(for: url, duration: info.duration) {
             resumeMarker = resume
             requestExact(resume, source: .resume)
@@ -924,6 +928,7 @@ public final class PlayerModel {
 
     private func apply(_ info: MediaInfo) {
         media = info
+        mediaRevision += 1
         title = info.title
         errorMessage = nil
         problem = nil
@@ -1530,6 +1535,7 @@ extension PlayerModel {
         if active { closeSubtitleSearch() }
         let floor = active ? Double(MiniPlayerGeometry.subtitleFloorHeight) : nil
         send { await $0.setSubtitleMinimumHeight(floor) }
+        syncSubtitleAvoidance()
     }
 
     public func setFullscreen(_ fullscreen: Bool) {
@@ -1562,6 +1568,7 @@ extension PlayerModel {
     /// visible and overlaps the subtitle band; back down after the chrome has faded out (0.35 s),
     /// or at once when the controller no longer overlaps.
     public func updateSubtitleAvoidance(windowSize: CGSize, controllerFrame: CGRect?) {
+        lastSceneLayout = (windowSize, controllerFrame)
         // The hidden window's controller says nothing about the mini player's subtitles.
         guard hasMedia, session != nil, !isMiniPlayerActive else { return }
         let visible = chrome.isVisible
@@ -1607,6 +1614,22 @@ extension PlayerModel {
             self.avoidanceTask = nil
             self.sendAvoidance(nil)
         }
+    }
+
+    private func syncSubtitleAvoidance() {
+        avoidanceTask?.cancel()
+        avoidanceTask = nil
+        guard hasMedia, session != nil else { return }
+        if isMiniPlayerActive {
+            let shown = miniChrome.isVisible || autoAdvance.isActive
+            sendAvoidance(shown ? MiniPlayerLayout.subtitleLift : nil)
+            return
+        }
+        guard let layout = lastSceneLayout, chrome.isVisible else {
+            sendAvoidance(nil)
+            return
+        }
+        updateSubtitleAvoidance(windowSize: layout.windowSize, controllerFrame: layout.controllerFrame)
     }
 
     private func sendAvoidance(_ inset: Double?) {

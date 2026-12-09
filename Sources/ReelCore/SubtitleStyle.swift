@@ -133,12 +133,21 @@ public struct SubtitleStyle: Sendable, Hashable, Codable {
     // MARK: Lift above the controller (section 8.5, D32)
 
     /// The band where bottom-aligned lines are drawn, in a window of `windowSize`: centred, 90% of
-    /// the width, from the window bottom up through the margin and two lines.
+    /// the width, covering two lines at the current `position`.
     public func subtitleBand(windowWidth: Double, windowHeight: Double) -> LayoutRect {
         let factor = windowHeight / SubtitleStyle.referenceHeight
-        let height = (SubtitleStyle.bottomMargin + SubtitleStyle.bandLines * size * SubtitleStyle.lineHeight) * factor
+        let margin = SubtitleStyle.bottomMargin * factor
+        let linesHeight = SubtitleStyle.bandLines * size * SubtitleStyle.lineHeight * factor
         let width = windowWidth * SubtitleStyle.maximumLineWidthFraction
-        return LayoutRect(x: (windowWidth - width) / 2, y: windowHeight - height, width: width, height: height)
+        let originX = (windowWidth - width) / 2
+        guard position < SubtitleStyle.defaultPosition else {
+            let height = margin + linesHeight
+            return LayoutRect(x: originX, y: windowHeight - height, width: width, height: height)
+        }
+        let shift = (SubtitleStyle.defaultPosition - position) / 100 * max(0, windowHeight - margin)
+        let bandBottom = max(linesHeight, windowHeight - margin - shift)
+        let bandTop = max(0, bandBottom - linesHeight)
+        return LayoutRect(x: originX, y: bandTop, width: width, height: bandBottom - bandTop)
     }
 
     /// The bottom inset for `setSubtitleAvoidance`: window height minus the controller's top edge

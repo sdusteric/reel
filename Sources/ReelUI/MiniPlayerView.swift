@@ -118,7 +118,7 @@ public struct MiniPlayerView<Surface: View>: View {
             .frame(width: size.width, height: size.height)
             .clipped()
             .animation(ChromeVisibility.animation(visible: content.showsChrome, reduceMotion: reduceMotion), value: content.showsChrome)
-            .onChange(of: content.showsChrome) { _, shown in
+            .onChange(of: content.showsChrome, initial: true) { _, shown in
                 model.updateMiniSubtitleAvoidance(chromeShown: shown)
             }
         }
