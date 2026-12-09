@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var nowPlaying: NowPlaying?
     private var observers: [AnyObject] = []
     private var clipExportTask: Task<Void, Never>?
+    private var clipExportToken: UUID?
     private var isTerminating = false
     /// A file AppKit asked to open before the window existed.
     private var pendingOpen: URL?
@@ -159,9 +160,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model, !isTerminating else { return .terminateNow }
         isTerminating = true
-        clipExportTask?.cancel()
+        let exportTask = clipExportTask
+        exportTask?.cancel()
+        clipExportTask = nil
+        clipExportToken = nil
         nowPlaying?.clear()
         Task {
+            await exportTask?.value
             await model.shutdown()
             NSApplication.shared.reply(toApplicationShouldTerminate: true)
         }
@@ -185,7 +190,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     // MARK: Observing the model
 
-    /// The folder watch and Now Playing follow the model.
     private func startObserving(_ model: PlayerModel, controller: PlayerWindowController) {
         let navigator = EpisodeNavigator(log: log)
         navigator.onFolderChange = { [weak model] in
@@ -196,6 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         observers.append(ModelObserver(read: { model.media?.url }, onChange: { [weak self] url in
             self?.clipExportTask?.cancel()
             self?.clipExportTask = nil
+            self?.clipExportToken = nil
             navigator.watch(fileAt: url)
         }))
 
@@ -321,8 +326,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
               let range = model.loop.range else { return }
         let directory = environment.clipsDirectory
         let log = log
+        let token = UUID()
+        clipExportToken = token
         clipExportTask = Task { [weak self] in
-            defer { self?.clipExportTask = nil }
+            defer {
+                if self?.clipExportToken == token {
+                    self?.clipExportTask = nil
+                    self?.clipExportToken = nil
+                }
+            }
             do {
                 let output = try await ClipExporter.exportToDirectory(source: url, range: range, directory: directory)
                 guard !Task.isCancelled, model.media?.url == url else { return }

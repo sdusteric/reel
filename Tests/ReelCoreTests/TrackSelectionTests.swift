@@ -98,6 +98,18 @@ import Testing
         #expect(TrackPreference.defaultSubtitle([]) == nil)
     }
 
+    @Test func unlabeledExternalSidecarIsChosenWhenNoPreferredLanguageMatches() {
+        let sidecar = external("subs_tracks.srt")
+        let japanese = SubtitleTrack(id: .embedded(streamIndex: 2), language: "jpn", format: .srt, isDefault: true)
+        #expect(TrackPreference.defaultSubtitle([japanese, sidecar]) == sidecar.id)
+        // Preferred Chinese or English tracks still beat an unlabeled external sidecar.
+        let english = SubtitleTrack(id: .embedded(streamIndex: 5), language: "eng", format: .srt)
+        #expect(TrackPreference.defaultSubtitle([sidecar, english]) == english.id)
+        // An explicit non-preferred external language stays off.
+        let frenchExternal = external("subs_tracks.fr.srt")
+        #expect(TrackPreference.defaultSubtitle([frenchExternal]) == nil)
+    }
+
     @Test func nonForcedBeatsForcedAndDefaultBreaksTies() {
         let forced = SubtitleTrack(id: .embedded(streamIndex: 1), language: "eng", format: .srt, isDefault: true, isForced: true)
         let plain = SubtitleTrack(id: .embedded(streamIndex: 2), language: "eng", format: .srt)

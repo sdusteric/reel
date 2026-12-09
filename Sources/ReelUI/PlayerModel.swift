@@ -7,10 +7,8 @@ import ReelCore
 public struct OSDMessage: Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
         case volume, mute, seek, frameStep, resume
-        // M2
         case speed, subtitleDelay, audioDelay, subtitleSize, subtitlePosition, track, loop, fileLoop
         case screenshot, episode
-        // M3
         case noData, damaged, audioFailure
     }
 
@@ -1283,7 +1281,13 @@ extension PlayerModel {
     private func setSubtitleSelection(_ selection: SubtitleSelection) {
         tracks?.selectedSubtitle = selection
         userEdits.subtitle = subtitleChoice(for: selection)
-        send { await $0.selectSubtitle(selection) }
+        let refreshSearch = subtitleSearchVisible
+        send { [weak self] engine in
+            await engine.selectSubtitle(selection)
+            if refreshSearch {
+                await MainActor.run { self?.reloadSubtitleSearchCues() }
+            }
+        }
     }
 
     private func setAudioSelection(_ streamIndex: Int) {
@@ -1326,7 +1330,13 @@ extension PlayerModel {
         guard hasMedia else { return }
         subtitleDelay = seconds
         userEdits.subtitleDelay = seconds
-        send { await $0.setSubtitleDelay(seconds) }
+        let refreshSearch = subtitleSearchVisible
+        send { [weak self] engine in
+            await engine.setSubtitleDelay(seconds)
+            if refreshSearch {
+                await MainActor.run { self?.reloadSubtitleSearchCues() }
+            }
+        }
         if announce { showOSD(OSDMessage(kind: .subtitleDelay, text: SubtitleStyle.subtitleDelayOSDText(seconds))) }
     }
 
@@ -1517,6 +1527,7 @@ extension PlayerModel {
     public func setMiniPlayer(active: Bool) {
         guard active != isMiniPlayerActive else { return }
         isMiniPlayerActive = active
+        if active { closeSubtitleSearch() }
         let floor = active ? Double(MiniPlayerGeometry.subtitleFloorHeight) : nil
         send { await $0.setSubtitleMinimumHeight(floor) }
     }
@@ -1765,6 +1776,10 @@ extension PlayerModel {
         closePanel()
         closeVideoInfo()
         subtitleSearchVisible = true
+        reloadSubtitleSearchCues()
+    }
+
+    private func reloadSubtitleSearchCues() {
         subtitleSearchTask?.cancel()
         subtitleSearchTask = Task { [weak self] in
             guard let self, let engine = session?.engine else { return }
@@ -1795,18 +1810,12 @@ extension PlayerModel {
     }
 
     public func stepSubtitleSearch(forward: Bool) {
-        guard !subtitleSearchMatches.isEmpty else { return }
-        let next: Int
-        if let current = subtitleSearchIndex, subtitleSearchMatches.indices.contains(current) {
-            next = (current + (forward ? 1 : subtitleSearchMatches.count - 1)) % subtitleSearchMatches.count
-        } else if forward {
-            let now = pendingExact ?? position
-            let threshold = now + MediaTime.milliseconds(10)
-            next = subtitleSearchMatches.firstIndex { $0.start > threshold } ?? 0
-        } else {
-            let now = pendingExact ?? position
-            next = subtitleSearchMatches.lastIndex { $0.start < now } ?? (subtitleSearchMatches.count - 1)
-        }
+        guard let next = SubtitleSearch.stepIndex(
+            in: subtitleSearchMatches,
+            currentIndex: subtitleSearchIndex,
+            position: pendingExact ?? position,
+            forward: forward
+        ) else { return }
         jumpToSubtitleMatch(at: next)
     }
 

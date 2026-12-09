@@ -194,6 +194,11 @@ final class PlayerWindowController: NSWindowController, NSWindowDelegate, Player
         observers.append(ModelObserver(read: { model.media?.url }, onChange: { [weak watcher] url in
             watcher?.track(url)
         }))
+        observers.append(ModelObserver(read: { model.subtitleSearchVisible }, onChange: { [weak self] visible in
+            if !visible, let content = self?.contentView {
+                self?.window?.makeFirstResponder(content)
+            }
+        }))
     }
 
     @available(*, unavailable)

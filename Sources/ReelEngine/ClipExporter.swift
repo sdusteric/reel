@@ -3,12 +3,14 @@ import CoreMedia
 import Foundation
 import ReelCore
 
-public enum ClipExportError: Error, Equatable, Sendable, CustomStringConvertible {
+public enum ClipExportError: Error, LocalizedError, Equatable, Sendable, CustomStringConvertible {
     case invalidRange
     case unsupportedFormat(String)
     case destinationExists(String)
     case invalidDestination(String)
     case exportFailed(String)
+
+    public var errorDescription: String? { description }
 
     public var description: String {
         switch self {
@@ -94,6 +96,10 @@ public enum ClipExporter {
         }
 
         let asset = AVURLAsset(url: source)
+        let assetDuration = (try? await asset.load(.duration)) ?? .invalid
+        if assetDuration.isNumeric, assetDuration.seconds > 0, CMTimeCompare(startTime, assetDuration) >= 0 {
+            throw ClipExportError.invalidRange
+        }
         guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
             throw ClipExportError.unsupportedFormat(effectiveExt)
         }
@@ -105,7 +111,6 @@ public enum ClipExporter {
         let directory = destination.deletingLastPathComponent()
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
 
-        // Stage into a sibling temporary file so an aborted/failed export never deletes an existing target.
         let stagingExt = effectiveExt.isEmpty ? "mp4" : effectiveExt
         let stagingURL = directory.appending(
             path: ".clip-\(UUID().uuidString).\(stagingExt)",
@@ -115,11 +120,15 @@ public enum ClipExporter {
 
         do {
             try await session.export(to: stagingURL, as: targetType)
+            try Task.checkCancellation()
             if overwrite, fileManager.fileExists(atPath: destPath) {
                 _ = try fileManager.replaceItemAt(destination, withItemAt: stagingURL)
             } else {
                 try fileManager.moveItem(at: stagingURL, to: destination)
             }
+        } catch let error as CancellationError {
+            try? fileManager.removeItem(at: stagingURL)
+            throw error
         } catch let error as ClipExportError {
             try? fileManager.removeItem(at: stagingURL)
             throw error

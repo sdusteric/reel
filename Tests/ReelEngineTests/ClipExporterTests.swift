@@ -40,7 +40,6 @@ import Testing
         let probe = try MediaSource(url: output)
         #expect(probe.videoStreamIndex != nil)
         let duration = probe.duration?.seconds ?? 0
-        // SyncH264 fixture keyframes are spaced at <= 1s, so a 1.0..3.0 s passthrough spans ~2.0 s (+- 1.0 s).
         #expect(duration >= 1.5 && duration <= 3.0)
     }
 
@@ -109,6 +108,14 @@ import Testing
                 source: source,
                 range: MediaTime(seconds: -2.0)...MediaTime(seconds: 1.0),
                 to: outDir.appending(path: "neg.mp4")
+            )
+        }
+
+        await #expect(throws: ClipExportError.invalidRange) {
+            _ = try await ClipExporter.export(
+                source: source,
+                range: MediaTime(seconds: 100.0)...MediaTime(seconds: 110.0),
+                to: outDir.appending(path: "oob.mp4")
             )
         }
 

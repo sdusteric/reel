@@ -27,6 +27,23 @@ public enum SubtitleSearch {
         }
     }
 
+    public static func stepIndex(
+        in matches: [SubtitleCue],
+        currentIndex: Int?,
+        position: MediaTime,
+        forward: Bool
+    ) -> Int? {
+        guard !matches.isEmpty else { return nil }
+        if let current = currentIndex, matches.indices.contains(current) {
+            return (current + (forward ? 1 : matches.count - 1)) % matches.count
+        }
+        if forward {
+            let threshold = position + MediaTime.milliseconds(10)
+            return matches.firstIndex { $0.start > threshold } ?? 0
+        }
+        return matches.lastIndex { $0.start < position } ?? (matches.count - 1)
+    }
+
     public static func nextMatch(
         _ query: String,
         after time: MediaTime,

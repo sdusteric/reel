@@ -639,7 +639,16 @@ public enum TrackPreference {
         // Forced-only tracks qualify only when they match the audio and no full track exists.
         let audioCode = audioLanguage.flatMap(LanguageTag.init)?.code
         let forced = candidates.filter { $0.track.isForced && audioCode != nil && $0.track.languageTag?.code == audioCode }
-        return forced.min(by: { $0.rank.lexicographicallyPrecedes($1.rank) })?.track.id
+        if let bestForced = forced.min(by: { $0.rank.lexicographicallyPrecedes($1.rank) }) {
+            return bestForced.track.id
+        }
+        // An unlabeled external sidecar (e.g. Movie.srt) placed alongside the video is chosen when
+        // no Chinese or English track matched.
+        let unlabeledExternal = tracks.enumerated().compactMap { offset, track -> (rank: [Int], id: TrackID)? in
+            guard track.isSupported, track.isExternal, !track.isForced, track.languageTag == nil else { return nil }
+            return ([track.isDefault ? 0 : 1, offset], track.id)
+        }
+        return unlabeledExternal.min(by: { $0.rank.lexicographicallyPrecedes($1.rank) })?.id
     }
 
     /// The default audio stream: the container default, then the first (section 7.2).

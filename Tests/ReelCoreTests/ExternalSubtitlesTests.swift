@@ -127,4 +127,41 @@ import Testing
         #expect(sidecar.track.label().title == "Chinese (Simplified)")
         #expect(sidecar.track.isExternal)
     }
+
+    @Test func discoversNestedVideoSubfolderInsideSubsAndSubtitles() throws {
+        let candidates = [
+            URL(filePath: "/media/Show/Subs/Movie/2_English.srt"),
+            URL(filePath: "/media/Show/Subs/Movie/3_English-SDH.srt"),
+            URL(filePath: "/media/Show/Subtitles/movie/5_Chinese (Simplified).srt"),
+            URL(filePath: "/media/Show/Subs/Movie/6_zh-TW.srt"),
+            URL(filePath: "/media/Show/Subs/Movie/7_pt-BR.srt"),
+            URL(filePath: "/media/Show/Subs/Movie/8_zh_CN.srt"),
+            URL(filePath: "/media/Show/Subs/OtherMovie/2_English.srt"),
+            URL(filePath: "/media/Show/Subs/Movie/Nested/2_English.srt"),
+        ]
+        let found = ExternalSubtitles.discover(for: video, candidates: candidates)
+        #expect(names(found) == [
+            "2_English.srt", "3_English-SDH.srt", "5_Chinese (Simplified).srt",
+            "6_zh-TW.srt", "7_pt-BR.srt", "8_zh_CN.srt",
+        ])
+        let byName = Dictionary(uniqueKeysWithValues: found.map { ($0.url.lastPathComponent, $0) })
+        #expect(byName["2_English.srt"]?.track.languageTag?.isEnglish == true)
+        #expect(byName["3_English-SDH.srt"]?.isHearingImpaired == true)
+        #expect(byName["3_English-SDH.srt"]?.track.languageTag?.isEnglish == true)
+        #expect(byName["5_Chinese (Simplified).srt"]?.track.chineseScript == .simplified)
+        #expect(byName["6_zh-TW.srt"]?.track.chineseScript == .traditional)
+        #expect(byName["7_pt-BR.srt"]?.track.label().title == "Portuguese (Brazil)")
+        #expect(byName["8_zh_CN.srt"]?.track.chineseScript == .simplified)
+
+        // Verify disk scan also walks Subs/<stem>/ on a real scratch directory.
+        let scratch = try ScratchDirectory("reel-nested-subs")
+        defer { scratch.remove() }
+        let nested = scratch.url.appending(path: "Subs/Episode 01", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: scratch.file("Episode 01.mkv"))
+        try Data("x".utf8).write(to: nested.appending(path: "2_English.srt"))
+        let scanned = ExternalSubtitles.scan(for: scratch.file("Episode 01.mkv"))
+        #expect(names(scanned) == ["2_English.srt"])
+        #expect(scanned.first?.track.languageTag?.isEnglish == true)
+    }
 }

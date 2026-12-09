@@ -12,18 +12,33 @@ enum ClipCommand {
         var bytes: Int64
     }
 
+    private static let maxSeconds = 1e11
+
     static func run(_ arguments: CommandArguments) async throws -> Int32 {
+        let allowedFlags: Set<String> = ["--force", "--json"]
+        if let unknown = arguments.flags.first(where: { !allowedFlags.contains($0) }) {
+            throw UsageError("unknown option: \(unknown)")
+        }
+        let allowedOptions: Set<String> = ["--from", "--to", "--out"]
+        if let unknown = arguments.options.keys.first(where: { !allowedOptions.contains($0) }) {
+            throw UsageError("unknown option: \(unknown)")
+        }
+        guard arguments.positional.count == 1 else {
+            throw UsageError("clip takes exactly one input file")
+        }
         let source = try arguments.file()
         guard let fromText = arguments.options["--from"],
               let fromSeconds = Double(fromText),
               fromSeconds.isFinite,
-              fromSeconds >= 0 else {
+              fromSeconds >= 0,
+              fromSeconds <= maxSeconds else {
             throw UsageError("--from needs a finite non-negative number of seconds")
         }
         guard let toText = arguments.options["--to"],
               let toSeconds = Double(toText),
               toSeconds.isFinite,
-              toSeconds > fromSeconds else {
+              toSeconds > fromSeconds,
+              toSeconds <= maxSeconds else {
             throw UsageError("--to needs a finite number of seconds greater than --from")
         }
 

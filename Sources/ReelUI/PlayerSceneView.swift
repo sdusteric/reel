@@ -60,7 +60,6 @@ public struct PlayerSceneView<Surface: View>: View {
                 SubtitleOverlay(model: model, windowSize: size, controllerFrame: showsEmptyState ? nil : frame, shot: subtitle)
                     .frame(width: size.width, height: size.height)
                 if showsEmptyState {
-                    // Clicks fall through to the video surface, which moves the window on drag.
                     EmptyStateView(dropTarget: actions.dropTarget, hasMedia: model.hasMedia)
                         .frame(width: size.width, height: size.height)
                         .allowsHitTesting(false)
@@ -69,25 +68,14 @@ public struct PlayerSceneView<Surface: View>: View {
                     TitleBar(title: model.title ?? "")
                         .frame(width: size.width, height: PlayerSceneView.titleBarHeight)
                 }
-                if model.activePanel != nil {
-                    // A click anywhere else closes the panel and does nothing more.
+                if model.activePanel != nil || model.videoInfoVisible || model.subtitleSearchVisible {
                     Color.clear
                         .contentShape(Rectangle())
-                        .onTapGesture { model.closePanel() }
-                        .frame(width: size.width, height: size.height)
-                }
-                if model.videoInfoVisible {
-                    // A click anywhere else closes Video Info and does nothing more.
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture { model.closeVideoInfo() }
-                        .frame(width: size.width, height: size.height)
-                }
-                if model.subtitleSearchVisible {
-                    // A click anywhere else closes Subtitle Search and does nothing more.
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture { model.closeSubtitleSearch() }
+                        .onTapGesture {
+                            if model.activePanel != nil { model.closePanel() }
+                            if model.videoInfoVisible { model.closeVideoInfo() }
+                            if model.subtitleSearchVisible { model.closeSubtitleSearch() }
+                        }
                         .frame(width: size.width, height: size.height)
                 }
                 if !showsEmptyState, model.problem == nil || model.hasMedia {

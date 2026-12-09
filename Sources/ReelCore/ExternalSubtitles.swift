@@ -67,40 +67,76 @@ public enum ExternalSubtitles {
         }
     }
 
-    /// Lists the search folders with `fileManager` and runs `discover`. Missing folders are skipped.
+    /// Lists the search folders with `fileManager` and runs `discover`. Also checks
+    /// `Subs/<stem>/` and `Subtitles/<stem>/` (case-insensitive) for per-video subtitle packs.
+    /// Missing folders are skipped.
     public static func scan(for video: URL, fileManager: FileManager = .default) -> [ExternalSubtitle] {
+        let stem = video.deletingPathExtension().lastPathComponent.lowercased()
         var seen = Set<String>()
         var files: [URL] = []
         for folder in searchFolders(for: video) {
             let key = folder.standardizedFileURL.path(percentEncoded: false).lowercased()
             guard seen.insert(key).inserted else { continue }
             guard let names = try? fileManager.contentsOfDirectory(atPath: folder.path(percentEncoded: false)) else { continue }
-            files += names.map { folder.appending(path: $0, directoryHint: .notDirectory) }
+            let isSubFolder = subfolderNames.contains(folder.lastPathComponent.lowercased())
+            for name in names {
+                let entry = folder.appending(path: name, directoryHint: .notDirectory)
+                if isSubFolder, name.lowercased() == stem {
+                    var isDir: ObjCBool = false
+                    let nestedPath = entry.path(percentEncoded: false)
+                    if fileManager.fileExists(atPath: nestedPath, isDirectory: &isDir), isDir.boolValue,
+                       let nestedNames = try? fileManager.contentsOfDirectory(atPath: nestedPath) {
+                        files += nestedNames.map { entry.appending(path: $0, directoryHint: .notDirectory) }
+                        continue
+                    }
+                }
+                files.append(entry)
+            }
         }
         return discover(for: video, candidates: files)
     }
 
     /// The external subtitles for `video` among `candidates`, in a stable order: the video's
-    /// folder first, then the subfolders, each sorted by name.
+    /// folder first, then `Subs/` and `Subtitles/`, then `Subs/<stem>/` and `Subtitles/<stem>/`,
+    /// each sorted by name.
     public static func discover(for video: URL, candidates: [URL]) -> [ExternalSubtitle] {
         let folder = video.deletingLastPathComponent().standardizedFileURL
+        let folderPath = folder.path(percentEncoded: false)
         let stem = video.deletingPathExtension().lastPathComponent.lowercased()
         var byPath: [String: ExternalSubtitle] = [:]
         var order: [(depth: Int, name: String, key: String)] = []
-        let names = Set(candidates.map { $0.lastPathComponent.lowercased() })
+        var siblingsByParent: [String: Set<String>] = [:]
+        for candidate in candidates {
+            let parentKey = candidate.deletingLastPathComponent().standardizedFileURL.path(percentEncoded: false).lowercased()
+            siblingsByParent[parentKey, default: []].insert(candidate.lastPathComponent.lowercased())
+        }
         for candidate in candidates {
             let parent = candidate.deletingLastPathComponent().standardizedFileURL
+            let parentPath = parent.path(percentEncoded: false)
+            let grandParent = parent.deletingLastPathComponent().standardizedFileURL
             let depth: Int
-            if parent.path(percentEncoded: false) == folder.path(percentEncoded: false) {
+            let matchStem: Bool
+            if parentPath == folderPath {
                 depth = 0
-            } else if parent.deletingLastPathComponent().standardizedFileURL.path(percentEncoded: false) == folder.path(percentEncoded: false),
+                matchStem = true
+            } else if grandParent.path(percentEncoded: false) == folderPath,
                       subfolderNames.contains(parent.lastPathComponent.lowercased()) {
                 depth = 1
+                matchStem = true
+            } else if grandParent.deletingLastPathComponent().standardizedFileURL.path(percentEncoded: false) == folderPath,
+                      subfolderNames.contains(grandParent.lastPathComponent.lowercased()),
+                      parent.lastPathComponent.lowercased() == stem {
+                depth = 2
+                matchStem = false
             } else {
                 continue
             }
             let name = candidate.lastPathComponent
-            guard !name.hasPrefix("."), let subtitle = parse(name: name, url: candidate, stem: stem, siblings: names) else { continue }
+            let siblings = siblingsByParent[parentPath.lowercased()] ?? []
+            guard !name.hasPrefix("."),
+                  let subtitle = parse(name: name, url: candidate, stem: stem, matchStem: matchStem, siblings: siblings) else {
+                continue
+            }
             let key = candidate.standardizedFileURL.path(percentEncoded: false)
             guard byPath[key] == nil else { continue }
             byPath[key] = subtitle
@@ -111,12 +147,22 @@ public enum ExternalSubtitles {
             .compactMap { byPath[$0.key] }
     }
 
-    /// Parses one file name, or nil when it does not belong to `stem`.
-    static func parse(name: String, url: URL, stem: String, siblings: Set<String>) -> ExternalSubtitle? {
+    /// Parses one file name, or nil when it does not belong to `stem`. When `matchStem` is false
+    /// (a file inside `Subs/<stem>/`), any supported subtitle file matches and language/flag tokens
+    /// are parsed from its full base name.
+    static func parse(
+        name: String,
+        url: URL,
+        stem: String,
+        matchStem: Bool = true,
+        siblings: Set<String>
+    ) -> ExternalSubtitle? {
         let ext = (name as NSString).pathExtension.lowercased()
         let base = (name as NSString).deletingPathExtension
         let lowerBase = base.lowercased()
-        guard lowerBase == stem || lowerBase.hasPrefix(stem + ".") else { return nil }
+        if matchStem {
+            guard lowerBase == stem || lowerBase.hasPrefix(stem + ".") else { return nil }
+        }
         let format: SubtitleFormat
         var reason: String?
         switch ext {
@@ -137,23 +183,34 @@ public enum ExternalSubtitles {
             return nil
         }
         if ext == "idx", !siblings.contains((base + ".sub").lowercased()) { return nil }
-        let rest = base.dropFirst(stem.count)
-        let tokens = rest.split(separator: ".").map(String.init)
+        let rest: Substring = matchStem ? base.dropFirst(stem.count) : Substring(base)
+        let tokens: [String] = matchStem
+            ? rest.split(separator: ".").map(String.init)
+            : nestedTokens(from: rest)
         var subtitle = ExternalSubtitle(url: url, format: format, unsupportedReason: reason)
         var languages: [String] = []
+        var chineseScriptHint: String?
         var maybeHindi = false
         for token in tokens {
-            switch token.lowercased() {
+            let lower = token.lowercased()
+            switch lower {
             case "forced": subtitle.isForced = true
             case "sdh", "cc": subtitle.isHearingImpaired = true
             case "hi":
                 subtitle.isHearingImpaired = true
                 maybeHindi = true
             case "default": subtitle.isDefault = true
+            case "simplified", "hans":
+                chineseScriptHint = "zh-Hans"
+            case "traditional", "hant":
+                chineseScriptHint = "zh-Hant"
             default:
-                for part in token.split(whereSeparator: { $0 == "&" || $0 == "+" || $0 == "," }).map(String.init)
-                where LanguageTag(part) != nil {
-                    languages.append(part)
+                for part in token.split(whereSeparator: { $0 == "&" || $0 == "+" || $0 == "," }).map(String.init) {
+                    if LanguageTag(part) != nil {
+                        languages.append(part)
+                    } else if let named = languageCodeForName(part) {
+                        languages.append(named)
+                    }
                 }
             }
         }
@@ -162,8 +219,55 @@ public enum ExternalSubtitles {
             languages = ["hi"]
             subtitle.isHearingImpaired = false
         }
+        if let scriptHint = chineseScriptHint,
+           let first = languages.first,
+           LanguageTag(first)?.isChinese == true,
+           LanguageTag(first)?.chineseScript == nil {
+            languages[0] = scriptHint
+        }
         subtitle.language = languages.first
         subtitle.extraLanguages = Array(languages.dropFirst())
         return subtitle
+    }
+
+    private static func nestedTokens(from base: Substring) -> [String] {
+        // Keep hyphenated BCP-47 tags (`zh-TW`, `pt-BR`, `zh-Hans`) intact when valid; otherwise
+        // split on `-` too so `English-SDH` and `Chinese-Simplified` parse cleanly.
+        let primary = base.split(whereSeparator: { [".", "_", " ", "(", ")", "[", "]"].contains($0) }).map(String.init)
+        var out: [String] = []
+        var index = 0
+        while index < primary.count {
+            let token = primary[index]
+            if index + 1 < primary.count {
+                let joined = "\(token)_\(primary[index + 1])"
+                if LanguageTag(joined) != nil {
+                    out.append(joined)
+                    index += 2
+                    continue
+                }
+            }
+            if LanguageTag(token) != nil {
+                out.append(token)
+            } else {
+                out.append(contentsOf: token.split(separator: "-").map(String.init))
+            }
+            index += 1
+        }
+        return out
+    }
+
+    private static let namedLanguages: [String: String] = [
+        "english": "en", "chinese": "zh", "mandarin": "cmn", "cantonese": "yue",
+        "japanese": "ja", "korean": "ko", "spanish": "es", "french": "fr",
+        "german": "de", "italian": "it", "portuguese": "pt", "russian": "ru",
+        "arabic": "ar", "hindi": "hi", "dutch": "nl", "polish": "pl",
+        "turkish": "tr", "vietnamese": "vi", "thai": "th", "indonesian": "id",
+        "swedish": "sv", "norwegian": "no", "danish": "da", "finnish": "fi",
+        "czech": "cs", "hungarian": "hu", "romanian": "ro", "greek": "el",
+        "hebrew": "he", "ukrainian": "uk", "malay": "ms",
+    ]
+
+    private static func languageCodeForName(_ token: String) -> String? {
+        namedLanguages[token.lowercased()]
     }
 }
