@@ -42,30 +42,30 @@ enum DragPhase: Equatable {
 /// The enter and leave move; tests record it and complete it by hand.
 @MainActor
 protocol PanelAnimating: AnyObject {
-    func move(_ window: NSWindow, to frame: CGRect, duration: TimeInterval, completion: @escaping () -> Void)
-    func fade(_ window: NSWindow, to alpha: CGFloat, duration: TimeInterval, completion: @escaping () -> Void)
+    func move(_ window: NSWindow, to frame: CGRect, duration: TimeInterval, completion: @escaping @MainActor () -> Void)
+    func fade(_ window: NSWindow, to alpha: CGFloat, duration: TimeInterval, completion: @escaping @MainActor () -> Void)
 }
 
 /// `NSAnimationContext` on the window frame (the layer resizes with it) and on its alpha.
 @MainActor
 final class AppKitPanelAnimator: PanelAnimating {
-    func move(_ window: NSWindow, to frame: CGRect, duration: TimeInterval, completion: @escaping () -> Void) {
+    func move(_ window: NSWindow, to frame: CGRect, duration: TimeInterval, completion: @escaping @MainActor () -> Void) {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
             context.timingFunction = MotionTiming.miniPlayerMoveTimingFunction
             window.animator().setFrame(frame, display: true)
         } completionHandler: {
-            completion()
+            MainActor.assumeIsolated { completion() }
         }
     }
 
-    func fade(_ window: NSWindow, to alpha: CGFloat, duration: TimeInterval, completion: @escaping () -> Void) {
+    func fade(_ window: NSWindow, to alpha: CGFloat, duration: TimeInterval, completion: @escaping @MainActor () -> Void) {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
             context.timingFunction = alpha > window.alphaValue ? MotionCurve.easeOut.timingFunction : MotionCurve.easeIn.timingFunction
             window.animator().alphaValue = alpha
         } completionHandler: {
-            completion()
+            MainActor.assumeIsolated { completion() }
         }
     }
 }
@@ -320,7 +320,7 @@ final class MiniPlayerController: NSObject, NSWindowDelegate {
         let current = generation
         snapper.stop()
         let motion = MotionTiming.miniPlayerMove(reduceMotion: reduceMotion())
-        let finish = { [weak self] in
+        let finish: @MainActor () -> Void = { [weak self] in
             guard let self, self.generation == current else { return }
             self.finishLeave(panel)
         }
@@ -347,7 +347,7 @@ final class MiniPlayerController: NSObject, NSWindowDelegate {
         waiters.forEach { $0.completion() }
     }
 
-    private func move(_ panel: NSPanel, to frame: CGRect, duration: TimeInterval, completion: @escaping () -> Void) {
+    private func move(_ panel: NSPanel, to frame: CGRect, duration: TimeInterval, completion: @escaping @MainActor () -> Void) {
         movesRunning += 1
         animator.move(panel, to: frame, duration: duration) { [weak self] in
             self?.movesRunning -= 1

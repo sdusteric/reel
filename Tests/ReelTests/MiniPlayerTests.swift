@@ -34,12 +34,12 @@ final class RecordingAnimator: PanelAnimating {
     private(set) var fades: [Fade] = []
     private var pending: [() -> Void] = []
 
-    func move(_ window: NSWindow, to frame: CGRect, duration: TimeInterval, completion: @escaping () -> Void) {
+    func move(_ window: NSWindow, to frame: CGRect, duration: TimeInterval, completion: @escaping @MainActor () -> Void) {
         moves.append(Move(from: window.frame, to: frame, duration: duration))
         pending.append { window.setFrame(frame, display: false); completion() }
     }
 
-    func fade(_ window: NSWindow, to alpha: CGFloat, duration: TimeInterval, completion: @escaping () -> Void) {
+    func fade(_ window: NSWindow, to alpha: CGFloat, duration: TimeInterval, completion: @escaping @MainActor () -> Void) {
         fades.append(Fade(to: alpha, duration: duration))
         pending.append { window.alphaValue = alpha; completion() }
     }
