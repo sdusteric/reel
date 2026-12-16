@@ -164,4 +164,19 @@ import Testing
         #expect(names(scanned) == ["2_English.srt"])
         #expect(scanned.first?.track.languageTag?.isEnglish == true)
     }
+
+    @Test func scanDeduplicatesCaseInsensitiveSubsFolderAndScansLowercaseSubtitles() throws {
+        let scratch = try ScratchDirectory("reel-subs-dedup")
+        defer { scratch.remove() }
+        let subs = scratch.url.appending(path: "subs", directoryHint: .isDirectory)
+        let subtitles = scratch.url.appending(path: "subtitles", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: subs, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: subtitles, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: scratch.file("Episode.mkv"))
+        try Data("x".utf8).write(to: subs.appending(path: "Episode.en.srt"))
+        try Data("x".utf8).write(to: subtitles.appending(path: "Episode.zh.srt"))
+
+        let scanned = ExternalSubtitles.scan(for: scratch.file("Episode.mkv"))
+        #expect(names(scanned) == ["Episode.en.srt", "Episode.zh.srt"])
+    }
 }

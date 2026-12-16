@@ -75,9 +75,19 @@ public enum ExternalSubtitles {
         var seen = Set<String>()
         var files: [URL] = []
         for folder in searchFolders(for: video) {
-            let key = folder.standardizedFileURL.path(percentEncoded: false).lowercased()
+            let folderPath = folder.path(percentEncoded: false)
+            guard let names = try? fileManager.contentsOfDirectory(atPath: folderPath) else { continue }
+            // Deduplicate only existing folders by (device, inode) so case-insensitive APFS does
+            // not scan "Subs" and "subs" twice, while case-sensitive volumes scan both.
+            let key: String
+            if let attrs = try? fileManager.attributesOfItem(atPath: folderPath),
+               let dev = attrs[.systemNumber] as? NSNumber,
+               let ino = attrs[.systemFileNumber] as? NSNumber {
+                key = "\(dev.uint64Value):\(ino.uint64Value)"
+            } else {
+                key = folder.standardizedFileURL.path(percentEncoded: false)
+            }
             guard seen.insert(key).inserted else { continue }
-            guard let names = try? fileManager.contentsOfDirectory(atPath: folder.path(percentEncoded: false)) else { continue }
             let isSubFolder = subfolderNames.contains(folder.lastPathComponent.lowercased())
             for name in names {
                 let entry = folder.appending(path: name, directoryHint: .notDirectory)
