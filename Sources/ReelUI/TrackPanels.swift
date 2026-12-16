@@ -163,13 +163,20 @@ struct TrackPanelView: View {
                 count: trackCount > 0 ? TrackPanelContent.countText(trackCount) : nil
             )
             if rows.isEmpty {
-                Text(isSubtitles ? "No subtitles in this file or next to it." : "No audio tracks in this file.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(ChromeStyle.secondaryText(colorScheme))
-                    .padding(.leading, PanelMetrics.labelInset)
-                    .padding(.trailing, PanelMetrics.rowTrailing)
-                    .padding(.top, 6)
-                    .padding(.bottom, 10)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(isSubtitles ? "No subtitles in this file or next to it." : "No audio tracks in this file.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(ChromeStyle.secondaryText(colorScheme))
+                    if isSubtitles {
+                        Text("Drop an .srt, .ass, or .vtt file onto the video, or add one below.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(ChromeStyle.secondaryText(colorScheme).opacity(0.82))
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 10)
+                .padding(.top, 2)
+                .padding(.bottom, 10)
             } else {
                 list
             }
