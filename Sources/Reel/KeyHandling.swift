@@ -69,6 +69,13 @@ enum KeyHandling {
             }
             return false
         }
+        if model.onlineSubtitlesOpen {
+            if event.keyCode == 53 {
+                model.closeOnlineSubtitles()
+                return true
+            }
+            return false
+        }
         guard let chord = chord(for: event) else { return false }
         if handleOverlayKey(chord, model: model) { return true }
         guard let action = map.action(for: chord) else { return false }

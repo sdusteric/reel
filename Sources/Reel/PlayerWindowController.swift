@@ -86,6 +86,12 @@ final class PlayerWindowController: NSWindowController, NSWindowDelegate, Player
         model.onChromeVisibilityChange = { [weak self] visible in self?.chromeVisibilityChanged(visible) }
         model.onOpened = { [weak self] info in self?.fitWindow(to: info) }
         model.onAddSubtitleFile = { [weak self] in self?.addSubtitleFile() }
+        let downloadedSubsDir = stateStore.fileURL
+            .deletingLastPathComponent()
+            .appending(path: "DownloadedSubtitles", directoryHint: .isDirectory)
+        model.onlineSubtitleSearcher = OnlineSubtitleClient(fallbackDirectory: downloadedSubsDir) { [log] message in
+            log.info(message)
+        }
         model.onRevealFile = { url in NSWorkspace.shared.activateFileViewerSelecting([url]) }
         model.onOpenAnotherFile = { [weak self] in self?.openDocument() }
         model.onAnnouncement = { [weak window] text in
@@ -194,7 +200,7 @@ final class PlayerWindowController: NSWindowController, NSWindowDelegate, Player
         observers.append(ModelObserver(read: { model.media?.url }, onChange: { [weak watcher] url in
             watcher?.track(url)
         }))
-        observers.append(ModelObserver(read: { model.subtitleSearchVisible }, onChange: { [weak self] visible in
+        observers.append(ModelObserver(read: { model.subtitleSearchVisible || model.onlineSubtitlesOpen }, onChange: { [weak self] visible in
             if !visible, let content = self?.contentView {
                 self?.window?.makeFirstResponder(content)
             }
@@ -469,6 +475,7 @@ final class PlayerWindowController: NSWindowController, NSWindowDelegate, Player
     }
 
     func windowWillClose(_ notification: Notification) {
+        model.closePanel()
         miniFlow?.leaveAtOnce()
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         if let activeObserver { NotificationCenter.default.removeObserver(activeObserver) }

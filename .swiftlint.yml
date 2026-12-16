@@ -31,9 +31,11 @@ custom_rules:
   no_network:
     name: "No network code"
     included: 'Sources/.*\.swift$'
+    excluded:
+      - 'Sources/Reel/OnlineSubtitleClient\.swift$'
     regex: '\bURLSession\b|\bNWConnection\b|\bimport\s+Network\b'
     excluded_match_kinds: [comment, comment.mark, comment.url, doccomment, doccomment.field, string]
-    message: "Reel has no network features (design section 4)."
+    message: "Network calls belong only in Sources/Reel/OnlineSubtitleClient.swift."
     severity: error
 
   no_long_dashes:

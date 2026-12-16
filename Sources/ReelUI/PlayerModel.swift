@@ -285,6 +285,13 @@ public final class PlayerModel {
     public internal(set) var subtitleSearchCues: [SubtitleCue] = []
     public internal(set) var subtitleSearchMatches: [SubtitleCue] = []
     public internal(set) var subtitleSearchIndex: Int?
+    /// Online subtitle finder inside the Subtitles panel (user-triggered only).
+    public internal(set) var onlineSubtitlesOpen = false
+    public var onlineSubtitleQuery = ""
+    public internal(set) var onlineSubtitleLanguage: String?
+    public internal(set) var onlineSubtitleState: OnlineSubtitleState = .idle
+    public internal(set) var downloadingSubtitleID: String?
+    public internal(set) var onlineSubtitleDownloadError: String?
     /// Dropped frames, reported by the app (the engine has no per-frame event).
     public internal(set) var droppedFrames = 0
     /// Damaged regions skipped since open.
@@ -318,6 +325,8 @@ public final class PlayerModel {
     @ObservationIgnored public var onMiniPlayerRequest: ((Bool) -> Void)?
     /// Asks the app for an Open panel for a subtitle file (Add Subtitle File).
     @ObservationIgnored public var onAddSubtitleFile: (() -> Void)?
+    /// Online subtitle provider injected by the app executable (nil in tests and ShotMode).
+    @ObservationIgnored public var onlineSubtitleSearcher: (any OnlineSubtitleSearching)?
     /// Reveals a saved screenshot in Finder.
     @ObservationIgnored public var onRevealScreenshot: ((URL) -> Void)?
     /// Reveals the file that failed (the card's Show in Finder).
@@ -332,6 +341,9 @@ public final class PlayerModel {
     @ObservationIgnored private(set) var contentKey: ContentKey?
     @ObservationIgnored private var pendingExact: MediaTime?
     @ObservationIgnored private var pendingExactToken: UInt64 = 0
+    @ObservationIgnored private var onlineSubtitleTask: Task<Void, Never>?
+    @ObservationIgnored private var onlineSubtitleDownloadTask: Task<Void, Never>?
+    @ObservationIgnored private var onlineSubtitleQueryFile: URL?
     @ObservationIgnored private var lastScrubTarget: MediaTime?
     @ObservationIgnored private var restExactTarget: MediaTime?
     @ObservationIgnored private var restTask: Task<Void, Never>?
@@ -450,6 +462,7 @@ public final class PlayerModel {
     func open(_ url: URL, carry: PendingChoices?) async -> OpenResult {
         openToken &+= 1
         let token = openToken
+        resetOnlineSubtitles()
         await closeSession(saving: true)
         resetForNewFile()
         resetSubtitleVisibility = subtitlesWereHidden
@@ -543,6 +556,7 @@ public final class PlayerModel {
     /// Closes the file and returns to the empty state, saving the resume position.
     public func close() async {
         openToken &+= 1
+        resetOnlineSubtitles()
         await closeSession(saving: true)
         resetForNewFile()
         episodes = nil
@@ -563,8 +577,14 @@ public final class PlayerModel {
 
     /// Saves, then stops the engine. Call before quitting.
     public func shutdown() async {
+        resetOnlineSubtitles()
         saveForTermination()
         await closeSession(saving: false)
+    }
+
+    deinit {
+        onlineSubtitleTask?.cancel()
+        onlineSubtitleDownloadTask?.cancel()
     }
 
     // MARK: Playback
@@ -957,6 +977,7 @@ public final class PlayerModel {
         restExactTarget = nil
         setPlayIntent(false)
         closeSubtitleSearch()
+        resetOnlineSubtitles()
         resetTrackState()
         resetM3State()
     }
@@ -1138,6 +1159,7 @@ extension PlayerModel {
     public func openPanel(_ panel: ControllerPanel) {
         guard hasMedia else { return }
         closeSubtitleSearch()
+        if panel != .subtitles { closeOnlineSubtitles() }
         activePanel = panel
         panelHighlight = panelRows.firstIndex(where: \.isSelected)
         chrome.setPanelOpen(true)
@@ -1145,6 +1167,7 @@ extension PlayerModel {
 
     public func closePanel() {
         guard activePanel != nil else { return }
+        closeOnlineSubtitles()
         activePanel = nil
         panelHighlight = nil
         chrome.setPanelOpen(false)
@@ -1213,6 +1236,142 @@ extension PlayerModel {
     public func addSubtitleFile() {
         closePanel()
         onAddSubtitleFile?()
+    }
+
+    // MARK: Online Subtitles
+
+    public var canSearchSubtitlesOnline: Bool {
+        hasMedia && onlineSubtitleSearcher != nil
+    }
+
+    public var filteredOnlineSubtitles: [OnlineSubtitleResult] {
+        guard case .results(let all) = onlineSubtitleState else { return [] }
+        guard let filter = onlineSubtitleLanguage else { return all }
+        return all.filter { $0.languageCode == filter }
+    }
+
+    public var onlineSubtitleLanguages: [(code: String, name: String)] {
+        guard case .results(let all) = onlineSubtitleState else { return [] }
+        return OnlineSubtitles.availableLanguages(in: all)
+    }
+
+    public func openOnlineSubtitles() {
+        guard hasMedia else { return }
+        if activePanel != .subtitles { openPanel(.subtitles) }
+        onlineSubtitlesOpen = true
+        onlineSubtitleDownloadError = nil
+        let videoURL = currentURL ?? media?.url
+        if onlineSubtitleQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || onlineSubtitleQueryFile != videoURL {
+            onlineSubtitleQueryFile = videoURL
+            onlineSubtitleQuery = videoURL.map(OnlineSubtitles.suggestedQuery(for:)) ?? (title ?? "")
+            onlineSubtitleLanguage = nil
+        }
+        if case .idle = onlineSubtitleState {
+            searchOnlineSubtitles()
+        } else if case .failed = onlineSubtitleState {
+            searchOnlineSubtitles()
+        }
+    }
+
+    public func closeOnlineSubtitles() {
+        onlineSubtitleTask?.cancel()
+        onlineSubtitleTask = nil
+        onlineSubtitleDownloadTask?.cancel()
+        onlineSubtitleDownloadTask = nil
+        onlineSubtitlesOpen = false
+        downloadingSubtitleID = nil
+        onlineSubtitleDownloadError = nil
+        if onlineSubtitleState == .searching {
+            onlineSubtitleState = .idle
+        }
+    }
+
+    private func resetOnlineSubtitles() {
+        closeOnlineSubtitles()
+        onlineSubtitleQuery = ""
+        onlineSubtitleQueryFile = nil
+        onlineSubtitleLanguage = nil
+        onlineSubtitleState = .idle
+    }
+
+    public func setOnlineSubtitleLanguage(_ code: String?) {
+        onlineSubtitleLanguage = code
+    }
+
+    public func searchOnlineSubtitles() {
+        guard let searcher = onlineSubtitleSearcher else { return }
+        onlineSubtitleTask?.cancel()
+        onlineSubtitleTask = nil
+        onlineSubtitleDownloadTask?.cancel()
+        onlineSubtitleDownloadTask = nil
+        downloadingSubtitleID = nil
+        onlineSubtitleDownloadError = nil
+        onlineSubtitleLanguage = nil
+        let query = onlineSubtitleQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else {
+            onlineSubtitleState = .results([])
+            return
+        }
+        onlineSubtitleState = .searching
+        let videoURL = currentURL ?? media?.url
+        let preferred = OnlineSubtitles.preferredLanguages()
+        onlineSubtitleTask = Task { [weak self] in
+            do {
+                let items = try await searcher.search(
+                    query: query,
+                    videoURL: videoURL,
+                    preferredLanguages: preferred
+                )
+                guard !Task.isCancelled, let self, self.onlineSubtitlesOpen,
+                      (self.currentURL ?? self.media?.url) == videoURL else { return }
+                self.onlineSubtitleState = .results(items)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, let self, self.onlineSubtitlesOpen,
+                      (self.currentURL ?? self.media?.url) == videoURL else { return }
+                let message = (error as? LocalizedError)?.errorDescription ?? "Could not search for subtitles."
+                self.onlineSubtitleState = .failed(message)
+            }
+        }
+    }
+
+    public func downloadOnlineSubtitle(_ result: OnlineSubtitleResult) {
+        guard let searcher = onlineSubtitleSearcher,
+              let videoURL = currentURL ?? media?.url,
+              downloadingSubtitleID == nil else { return }
+        onlineSubtitleDownloadTask?.cancel()
+        downloadingSubtitleID = result.id
+        onlineSubtitleDownloadError = nil
+        onlineSubtitleDownloadTask = Task { [weak self] in
+            do {
+                let savedURL = try await searcher.download(result, for: videoURL)
+                guard !Task.isCancelled, let self, self.onlineSubtitlesOpen,
+                      (self.currentURL ?? self.media?.url) == videoURL else { return }
+                self.downloadingSubtitleID = nil
+                self.useSubtitleFile(savedURL)
+                self.showOSD(OSDMessage(
+                    kind: .track,
+                    text: "Subtitles: \(result.languageName), \(result.formatTag)",
+                    symbol: "captions.bubble.fill"
+                ))
+                self.closePanel()
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, let self, self.onlineSubtitlesOpen,
+                      (self.currentURL ?? self.media?.url) == videoURL else { return }
+                self.downloadingSubtitleID = nil
+                self.onlineSubtitleDownloadError = (error as? LocalizedError)?.errorDescription
+                    ?? "Could not download subtitle."
+            }
+        }
+    }
+
+    func waitForOnlineSubtitleTasksForTest() async {
+        await onlineSubtitleTask?.value
+        await onlineSubtitleDownloadTask?.value
     }
 
     public func selectAudio(_ streamIndex: Int) {
@@ -1532,7 +1691,10 @@ extension PlayerModel {
     public func setMiniPlayer(active: Bool) {
         guard active != isMiniPlayerActive else { return }
         isMiniPlayerActive = active
-        if active { closeSubtitleSearch() }
+        if active {
+            closeSubtitleSearch()
+            closePanel()
+        }
         let floor = active ? Double(MiniPlayerGeometry.subtitleFloorHeight) : nil
         send { await $0.setSubtitleMinimumHeight(floor) }
         syncSubtitleAvoidance()

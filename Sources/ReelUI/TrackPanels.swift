@@ -13,6 +13,18 @@ nonisolated public enum PanelKey: Sendable {
     case up, down, confirm, escape
 }
 
+/// Loading/results state of the inline online subtitle finder inside the Subtitles panel.
+nonisolated public enum OnlineSubtitleState: Equatable, Sendable {
+    case idle
+    case searching
+    case results([OnlineSubtitleResult])
+    case failed(String)
+}
+
+extension EnvironmentValues {
+    @Entry var reelShot = false
+}
+
 enum PanelMetrics {
     static let trackWidth: CGFloat = 320
     static let speedWidth: CGFloat = 280
@@ -137,7 +149,13 @@ struct PanelHost: View {
 
     var body: some View {
         switch panel {
-        case .subtitles, .audio:
+        case .subtitles:
+            if model.onlineSubtitlesOpen {
+                OnlineSubtitlePanelView(model: model, windowHeight: windowHeight)
+            } else {
+                TrackPanelView(model: model, panel: panel, windowHeight: windowHeight)
+            }
+        case .audio:
             TrackPanelView(model: model, panel: panel, windowHeight: windowHeight)
         case .speed:
             SpeedPanelView(model: model)
@@ -197,6 +215,11 @@ struct TrackPanelView: View {
                     )
                 }
                 PanelSeparator()
+                if model.canSearchSubtitlesOnline {
+                    PanelActionRow(symbol: "magnifyingglass", title: "Find Subtitles Online\u{2026}") {
+                        model.openOnlineSubtitles()
+                    }
+                }
                 PanelActionRow(symbol: "doc.badge.plus", title: "Add Subtitle File\u{2026}") {
                     model.addSubtitleFile()
                 }
@@ -473,5 +496,322 @@ struct PanelActionRow: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .accessibilityLabel(title)
+    }
+}
+
+/// Inline online subtitle finder inside the Subtitles popover: pre-filled query, language filter
+/// pills, and one-click download saved right next to the video.
+struct OnlineSubtitlePanelView: View {
+    @Bindable var model: PlayerModel
+    let windowHeight: CGFloat
+    @FocusState private var queryFocused: Bool
+    @State private var backHover = false
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.reelShot) private var reelShot
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            searchField
+                .padding(.horizontal, 8)
+                .padding(.bottom, 6)
+            if model.onlineSubtitleLanguages.count > 1 {
+                languageBar
+                    .padding(.bottom, 4)
+            }
+            PanelSeparator()
+            content
+            if let downloadError = model.onlineSubtitleDownloadError {
+                PanelSeparator()
+                Text(downloadError)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(ChromeStyle.secondaryText(colorScheme))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+            }
+        }
+        .padding(PanelMetrics.padding)
+        .frame(width: PanelMetrics.trackWidth)
+        .continuousSurface(radius: PanelMetrics.cornerRadius)
+        .onAppear {
+            if !reelShot { queryFocused = true }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Find Subtitles Online")
+    }
+
+    private var header: some View {
+        HStack(spacing: 4) {
+            Button {
+                model.closeOnlineSubtitles()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color.primary.opacity(0.85))
+                    .frame(width: 22, height: 22)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.primary.opacity(backHover ? 0.1 : 0))
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { backHover = $0 }
+            .help("Back to Subtitles")
+            .accessibilityLabel("Back to Subtitles")
+
+            Text("Find Subtitles")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.primary.opacity(0.9))
+
+            Spacer(minLength: 8)
+
+            if let countLabel {
+                Text(countLabel)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(ChromeStyle.secondaryText(colorScheme))
+            }
+        }
+        .padding(.top, 6)
+        .padding(.leading, 6)
+        .padding(.trailing, 10)
+        .padding(.bottom, 6)
+    }
+
+    private var countLabel: String? {
+        guard case .results = model.onlineSubtitleState else { return nil }
+        let count = model.filteredOnlineSubtitles.count
+        guard count > 0 else { return nil }
+        return "\(count) found"
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(ChromeStyle.secondaryText(colorScheme))
+            if reelShot {
+                Text(model.onlineSubtitleQuery.isEmpty ? "Title or release code" : model.onlineSubtitleQuery)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(model.onlineSubtitleQuery.isEmpty ? ChromeStyle.secondaryText(colorScheme) : Color.primary.opacity(0.9))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                TextField("Title or release code", text: $model.onlineSubtitleQuery)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5))
+                    .focused($queryFocused)
+                    .onSubmit { model.searchOnlineSubtitles() }
+                    .onExitCommand { model.closeOnlineSubtitles() }
+            }
+            if !model.onlineSubtitleQuery.isEmpty {
+                Button {
+                    model.onlineSubtitleQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(ChromeStyle.secondaryText(colorScheme))
+                }
+                .buttonStyle(.plain)
+                .help("Clear search")
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color.primary.opacity(0.08))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
+        )
+    }
+
+    @ViewBuilder
+    private var languageBar: some View {
+        let pills = HStack(spacing: 4) {
+            LanguageFilterPill(
+                title: "All",
+                isSelected: model.onlineSubtitleLanguage == nil
+            ) {
+                model.setOnlineSubtitleLanguage(nil)
+            }
+            ForEach(model.onlineSubtitleLanguages, id: \.code) { lang in
+                LanguageFilterPill(
+                    title: lang.name,
+                    isSelected: model.onlineSubtitleLanguage == lang.code
+                ) {
+                    model.setOnlineSubtitleLanguage(lang.code)
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        if reelShot {
+            pills.frame(maxWidth: .infinity, alignment: .leading).clipped()
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) { pills }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch model.onlineSubtitleState {
+        case .idle, .searching:
+            HStack(spacing: 8) {
+                if reelShot {
+                    Image(systemName: "progress.indicator")
+                        .font(.system(size: 12))
+                        .foregroundStyle(ChromeStyle.secondaryText(colorScheme))
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+                Text("Searching OpenSubtitles and SubtitleCat\u{2026}")
+                    .font(.system(size: 12))
+                    .foregroundStyle(ChromeStyle.secondaryText(colorScheme))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 12)
+        case .failed(let message):
+            VStack(alignment: .leading, spacing: 6) {
+                Text(message)
+                    .font(.system(size: 12))
+                    .foregroundStyle(ChromeStyle.secondaryText(colorScheme))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 6)
+                PanelActionRow(symbol: "arrow.clockwise", title: "Try Again") {
+                    model.searchOnlineSubtitles()
+                }
+            }
+        case .results:
+            let items = model.filteredOnlineSubtitles
+            if items.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("No subtitles found.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(ChromeStyle.secondaryText(colorScheme))
+                    Text("Try a shorter title or release code, then press Return.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(ChromeStyle.secondaryText(colorScheme).opacity(0.82))
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 10)
+            } else {
+                let rows = VStack(alignment: .leading, spacing: 0) {
+                    ForEach(items) { item in
+                        OnlineSubtitleRowView(
+                            item: item,
+                            isDownloading: model.downloadingSubtitleID == item.id,
+                            isDisabled: model.downloadingSubtitleID != nil && model.downloadingSubtitleID != item.id
+                        ) {
+                            model.downloadOnlineSubtitle(item)
+                        }
+                    }
+                }
+                if items.count > 6 && !reelShot {
+                    let rowEstimate: CGFloat = 46
+                    let budget = max(160, windowHeight * 0.45)
+                    let height = min(CGFloat(items.count) * rowEstimate, budget)
+                    ScrollView { rows }
+                        .frame(height: height)
+                } else {
+                    rows
+                }
+            }
+        }
+    }
+}
+
+private struct LanguageFilterPill: View {
+    let title: String
+    let isSelected: Bool
+    let action: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? Color.primary.opacity(0.92) : ChromeStyle.secondaryText(colorScheme))
+                .lineLimit(1)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(Color.primary.opacity(isSelected ? 0.16 : 0.06))
+                )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct OnlineSubtitleRowView: View {
+    let item: OnlineSubtitleResult
+    let isDownloading: Bool
+    let isDisabled: Bool
+    let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.reelShot) private var reelShot
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 1.5) {
+                    HStack(spacing: 5) {
+                        Text(item.languageName)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Color.primary.opacity(0.9))
+                            .lineLimit(1)
+                        if item.isExactMatch {
+                            Text("Exact")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(Color.primary.opacity(0.82))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(Color.primary.opacity(0.12))
+                                )
+                        }
+                    }
+                    Text("\(item.provider.displayName) · \(item.title)")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(ChromeStyle.secondaryText(colorScheme))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 6)
+                if isDownloading {
+                    if reelShot {
+                        Image(systemName: "arrow.down.circle")
+                            .font(.system(size: 12))
+                            .foregroundStyle(ChromeStyle.secondaryText(colorScheme))
+                    } else {
+                        ProgressView().controlSize(.small)
+                    }
+                } else {
+                    FormatTag(text: item.formatTag)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: PanelMetrics.rowRadius, style: .continuous)
+                    .fill(Color.primary.opacity(0.1))
+                    .opacity(hovering && !isDisabled ? 1 : 0)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: PanelMetrics.rowRadius, style: .continuous))
+            .opacity(isDisabled ? 0.5 : 1)
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .onHover { hovering = $0 }
+        .accessibilityLabel("\(item.languageName), \(item.formatTag), \(item.provider.displayName), \(item.title)")
     }
 }

@@ -270,6 +270,7 @@ public enum ShotRenderer {
         model.position = min(position, duration)
         model.storedRange = max(.zero, model.position - .seconds(8))...min(duration, model.position + .seconds(20))
         model.volume = 52
+        model.onlineSubtitleSearcher = ShotOnlineSubtitleStub()
         model.tracks = scenario == .edgeStates ? demoTracks(subtitles: false) : demoTracks(subtitles: true)
         if scenario != .edgeStates {
             model.episodes = demoEpisodes(current: url)
@@ -401,6 +402,89 @@ public enum ShotRenderer {
         return SubtitleAvoidance.inset(style: SubtitleStyle(), windowSize: size, controllerFrame: frame)
     }
 
+    public static func renderOnlineSubtitles(
+        appearance: ShotAppearance,
+        size: CGSize = CGSize(width: 1280, height: 720)
+    ) -> CGImage? {
+        let model = makeModel(
+            scenario: .subtitlePanel,
+            title: demoTitle,
+            position: .seconds(12),
+            duration: .seconds(60)
+        )
+        model.onlineSubtitlesOpen = true
+        model.onlineSubtitleQuery = "Northern Line S02E05"
+        model.onlineSubtitleState = .results([
+            OnlineSubtitleResult(
+                id: "demo-1",
+                title: "Northern.Line.S02E05.1080p.BluRay.x265-RLS.zh-Hant.srt",
+                languageCode: "zh-Hant",
+                languageName: "Chinese (Traditional)",
+                format: .srt,
+                provider: .openSubtitles,
+                downloadURL: URL(string: "https://dl.opensubtitles.org/en/download/file/1.gz")!,
+                downloads: 4280,
+                isExactMatch: true,
+                isGzipped: true
+            ),
+            OnlineSubtitleResult(
+                id: "demo-2",
+                title: "Northern.Line.S02E05.1080p.BluRay.x265-RLS.zh-Hans.srt",
+                languageCode: "zh-Hans",
+                languageName: "Chinese (Simplified)",
+                format: .srt,
+                provider: .subtitleCat,
+                downloadURL: URL(string: "https://www.subtitlecat.com/subs/1/demo-zh-CN.srt")!,
+                downloads: 1120
+            ),
+            OnlineSubtitleResult(
+                id: "demo-3",
+                title: "Northern.Line.S02E05.1080p.BluRay.x265-RLS.en.srt",
+                languageCode: "en",
+                languageName: "English",
+                format: .srt,
+                provider: .openSubtitles,
+                downloadURL: URL(string: "https://dl.opensubtitles.org/en/download/file/2.gz")!,
+                downloads: 9410,
+                isExactMatch: true,
+                isGzipped: true
+            ),
+            OnlineSubtitleResult(
+                id: "demo-4",
+                title: "Northern.Line.S02E05.WEB-DL.ja.srt",
+                languageCode: "ja",
+                languageName: "Japanese",
+                format: .srt,
+                provider: .subtitleCat,
+                downloadURL: URL(string: "https://www.subtitlecat.com/subs/1/demo-ja.srt")!,
+                downloads: 340
+            ),
+        ])
+        let frame = placeholderFrame()
+        let surface = Group {
+            if let frame {
+                Image(decorative: frame, scale: 1)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+            } else {
+                Color.black
+            }
+        }
+        let scene = PlayerSceneView(model: model, subtitle: nil) { surface }
+            .frame(width: size.width, height: size.height)
+            .environment(\.colorScheme, appearance.colorScheme)
+            .environment(\.reelShot, true)
+        let renderer = ImageRenderer(content: scene)
+        renderer.scale = scale
+        renderer.proposedSize = ProposedViewSize(size)
+        var image: CGImage?
+        NSAppearance(named: appearance == .dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+            image = renderer.cgImage
+        }
+        return image
+    }
+
     public static func render(
         scenario: ShotScenario,
         appearance: ShotAppearance,
@@ -458,6 +542,7 @@ public enum ShotRenderer {
         }
         .frame(width: drawnSize.width, height: drawnSize.height)
         .environment(\.colorScheme, appearance.colorScheme)
+        .environment(\.reelShot, true)
 
         let renderer = ImageRenderer(content: scene)
         renderer.scale = scale
@@ -692,6 +777,14 @@ public enum ShotRenderer {
             minimum: minimum,
             maximum: maximum
         )
+    }
+}
+
+/// Inert stub so shot mode renders the "Find Subtitles Online..." row without any network code.
+private struct ShotOnlineSubtitleStub: OnlineSubtitleSearching {
+    func search(query: String, videoURL: URL?, preferredLanguages: [String]) async throws -> [OnlineSubtitleResult] { [] }
+    func download(_ result: OnlineSubtitleResult, for videoURL: URL) async throws -> URL {
+        throw OnlineSubtitleError.offline
     }
 }
 
