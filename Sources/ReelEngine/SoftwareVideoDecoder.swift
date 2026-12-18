@@ -50,22 +50,17 @@ public final class SoftwareVideoDecoder: VideoDecoding {
 
     public init(parameters: CodecParameters, format: VideoFormat?, threads: Int? = nil, handler: @escaping DecodeHandler) throws {
         self.handler = handler
-        // Open once here so an unsupported codec fails at creation, not on the thread.
+        // Open once here so an unsupported codec fails at creation, then hand ownership of the
+        // live context to the worker thread instead of opening and tearing down a second pool.
         let threadCount = threads ?? SoftwareVideoDecoder.performanceCoreCount
         self.threadCount = threadCount
         let extradata = format?.convertedConfigurationRecord
-        var context: UnsafeMutablePointer<AVCodecContext>? = try SoftwareVideoDecoder.openCodecContext(parameters: parameters.pointer, threads: threadCount, extradata: extradata)
-        codecName = context.flatMap { $0.pointee.codec }.map { String(cString: $0.pointee.name) } ?? parameters.codecName
-        avcodec_free_context(&context)
+        let context = try SoftwareVideoDecoder.openCodecContext(parameters: parameters.pointer, threads: threadCount, extradata: extradata)
+        codecName = context.pointee.codec.map { String(cString: $0.pointee.name) } ?? parameters.codecName
+        let transferred = TransferContext(context)
 
-        let thread = Thread { [channel, handler] in
-            let worker: Worker
-            do {
-                worker = try Worker(parameters: parameters, format: format, threads: threadCount, channel: channel, handler: handler)
-            } catch {
-                channel.stopped.store(true, ordering: .releasing)
-                return
-            }
+        let thread = Thread { [channel, handler, transferred] in
+            let worker = Worker(context: transferred.take(), parameters: parameters, format: format, channel: channel, handler: handler)
             while true {
                 channel.condition.lock()
                 var batch = channel.takeJobs()
@@ -209,6 +204,27 @@ public final class SoftwareVideoDecoder: VideoDecoding {
     }
 }
 
+/// Moves a newly-opened `AVCodecContext` once from `init` onto its dedicated worker thread.
+/// Unchecked Sendable: written once in init, taken once on the worker thread, freed in deinit
+/// only if the thread never ran.
+private final class TransferContext: @unchecked Sendable {
+    private var raw: UnsafeMutablePointer<AVCodecContext>?
+
+    init(_ context: UnsafeMutablePointer<AVCodecContext>) {
+        raw = context
+    }
+
+    func take() -> UnsafeMutablePointer<AVCodecContext> {
+        let context = raw!
+        raw = nil
+        return context
+    }
+
+    deinit {
+        avcodec_free_context(&raw)
+    }
+}
+
 /// The decode thread's state. Lives on that thread only.
 private final class Worker {
     private var context: UnsafeMutablePointer<AVCodecContext>?
@@ -226,8 +242,8 @@ private final class Worker {
     private var lastGeneration: UInt64 = 0
     private var consecutiveFailures = 0
 
-    init(parameters: CodecParameters, format: VideoFormat?, threads: Int, channel: SoftwareVideoDecoder.Channel, handler: @escaping DecodeHandler) throws {
-        context = try SoftwareVideoDecoder.openCodecContext(parameters: parameters.pointer, threads: threads, extradata: format?.convertedConfigurationRecord)
+    init(context: UnsafeMutablePointer<AVCodecContext>, parameters: CodecParameters, format: VideoFormat?, channel: SoftwareVideoDecoder.Channel, handler: @escaping DecodeHandler) {
+        self.context = context
         frame = av_frame_alloc()
         timeBase = AVRational(num: parameters.timeBase.num, den: parameters.timeBase.den)
         streamColor = format?.color ?? VideoColor(codecParameters: parameters.pointer)

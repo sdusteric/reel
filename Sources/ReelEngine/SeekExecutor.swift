@@ -495,7 +495,9 @@ struct VideoFeeder: Sendable {
                         return state
                     }
                 }
-                if let tileCheck, checkTiles(head, with: tileCheck, output: output, state: state, decision: decision, generation: generation) == .damaged {
+                let deferTileCheck = tileCheck != nil && decision.justSubmittedTarget
+                if !deferTileCheck, let tileCheck,
+                   checkTiles(head, with: tileCheck, output: output, state: state, decision: decision, generation: generation) == .damaged {
                     // Damage VideoToolbox would decode without an error: skip to the next
                     // keyframe as for a failed frame (section 7.10).
                     shared.damage.record(.video, at: head.pts)
@@ -509,9 +511,11 @@ struct VideoFeeder: Sendable {
                 }
                 // Before the decode: the presenter tells a preview from the target by this pts.
                 if decision.justSubmittedTarget { shared.updateRun(generation: generation) { $0.targetPTS = head.pts } }
+                var submittedOK = true
                 do {
                     try current(state).decode(head, generation: generation, output: output)
                 } catch {
+                    submittedOK = false
                     if output {
                         credits.release(generation: generation)
                         orderer.fail(head.cmPTS).forEach { frames.yield($0) }
@@ -528,6 +532,11 @@ struct VideoFeeder: Sendable {
                         run.targetSubmitted = true
                         run.targetPTS = head.pts
                     }
+                }
+                if deferTileCheck, submittedOK, let tileCheck {
+                    // Target frames always go to the decoder; checking right after submitting lets
+                    // VideoToolbox decode concurrently while keeping `tileCheck` synced for frame 1.
+                    _ = checkTiles(head, with: tileCheck, output: output, state: state, decision: decision, generation: generation)
                 }
                 if spec.scrubOnly {
                     shared.updateRun(generation: generation) { $0.targetSubmitted = true }

@@ -141,9 +141,11 @@ public actor PlaybackEngine: PlayerEngine {
     public static let audioPrimeTimeout: Duration = .milliseconds(250)
     /// A scrub that has not landed by then no longer blocks the next one.
     public static let scrubWatchdog: Duration = .seconds(1)
-    /// End of file, the store playhead and periodic saves are checked this often while playing,
-    /// whatever the time event interval.
+    /// End of file, looping and seeks are checked at this cadence when tight timing matters.
     static let housekeepingInterval = 0.1
+    /// Steady playback without pending EOF or A-B loop polls at the playhead-step cadence,
+    /// avoiding 8 redundant wakeups per second.
+    static let steadyHousekeepingInterval = 0.5
     /// While paused the stored range is published this often until the read-ahead fill is done;
     /// then the housekeeping task parks (section 7.9).
     static let pausedFillInterval = 1.0
@@ -936,7 +938,10 @@ public actor PlaybackEngine: PlayerEngine {
         switch state {
         case .playing where videoStoppedForOcclusion:
             return PlaybackEngine.occludedHousekeepingInterval
-        case .playing, .seeking:
+        case .playing:
+            let nearEnd = shared.videoEnded.load(ordering: .acquiring) || shared.audioEnded.load(ordering: .acquiring)
+            return (nearEnd || loop.range != nil) ? PlaybackEngine.housekeepingInterval : PlaybackEngine.steadyHousekeepingInterval
+        case .seeking:
             return PlaybackEngine.housekeepingInterval
         case .paused, .ready:
             // The stored range is published while the read-ahead fill finishes; then it parks.

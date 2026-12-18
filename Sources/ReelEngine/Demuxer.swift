@@ -128,7 +128,8 @@ public final class MediaSource {
             FFmpegLogTap.untrack(key)
             throw MediaSource.openError(code: status, operation: "avformat_open_input", url: url, interrupt: interrupt)
         }
-        let infoStatus = avformat_find_stream_info(context, nil)
+        let preProbe = limited ? populateStreamParametersBeforeProbe(context) : PreProbeResult()
+        let infoStatus = findStreamInfo(context, skipFrameStreams: preProbe.skipFrameStreams)
         if infoStatus < 0 {
             FFmpegLogTap.untrack(key)
             let format = MediaSource.formatName(context)
@@ -136,12 +137,156 @@ public final class MediaSource {
             avformat_close_input(&failed)
             throw MediaSource.openError(code: infoStatus, operation: "avformat_find_stream_info", url: url, interrupt: interrupt, format: format)
         }
+        for (index, parsed) in preProbe.parsedH264 where index < Int(context.pointee.nb_streams) {
+            guard let codecpar = context.pointee.streams[index]?.pointee.codecpar else { continue }
+            if codecpar.pointee.format == AV_PIX_FMT_NONE.rawValue {
+                codecpar.pointee.format = parsed.pixelFormat.rawValue
+            }
+            if codecpar.pointee.video_delay == 0, parsed.videoDelay > 0 {
+                codecpar.pointee.video_delay = parsed.videoDelay
+            }
+            if codecpar.pointee.field_order == AV_FIELD_UNKNOWN, parsed.fieldOrder != AV_FIELD_UNKNOWN {
+                codecpar.pointee.field_order = parsed.fieldOrder
+            }
+        }
         if let name = context.pointee.iformat?.pointee.name, String(cString: name).contains("matroska"), context.pointee.pb != nil {
             // Matroska parses Cues on the first seek; a seek to the start fills the index at open.
             let start = context.pointee.start_time == reel_av_nopts() ? 0 : context.pointee.start_time
             _ = avformat_seek_file(context, -1, Int64.min, start, Int64.max, 0)
         }
         return context
+    }
+
+    /// Runs `avformat_find_stream_info`, passing `skip_frame=all` for H.264 `avcC` streams whose
+    /// `pix_fmt` was already parsed from the SPS so FFmpeg skips full-frame CABAC decoding without
+    /// leaving `pix_fmt` unspecified or logging warnings.
+    private static func findStreamInfo(_ context: UnsafeMutablePointer<AVFormatContext>, skipFrameStreams: Set<Int>) -> Int32 {
+        let count = Int(context.pointee.nb_streams)
+        guard !skipFrameStreams.isEmpty, count > 0 else {
+            return avformat_find_stream_info(context, nil)
+        }
+        var streamOptions = [OpaquePointer?](repeating: nil, count: count)
+        for index in skipFrameStreams where index < count {
+            av_dict_set(&streamOptions[index], "skip_frame", "all", 0)
+            av_dict_set(&streamOptions[index], "skip_idct", "all", 0)
+            av_dict_set(&streamOptions[index], "skip_loop_filter", "all", 0)
+        }
+        defer {
+            for index in 0..<count {
+                av_dict_free(&streamOptions[index])
+            }
+        }
+        return streamOptions.withUnsafeMutableBufferPointer { buffer in
+            avformat_find_stream_info(context, buffer.baseAddress)
+        }
+    }
+
+    private struct PreProbeResult {
+        var parsedH264: [Int: FormatDescriptionBuilder.ParsedStreamHeader] = [:]
+        var skipFrameStreams: Set<Int> = []
+    }
+
+    /// Populates `pix_fmt`, `video_delay`, `field_order`, and colour on H.264 `avcC` streams (via
+    /// `h264_parser` on the first packets) and VP9 streams (from the 10-byte uncompressed keyframe
+    /// header) before `avformat_find_stream_info` so FFmpeg does not software-decode a full
+    /// 1080p/4K frame just to learn the pixel format. Only enables `skip_frame=all` for an H.264
+    /// stream when reorder delay is already known, the container has distinct pts/dts (`ctts`), or
+    /// the profile forbids B-frames (Baseline), so late-B-frame no-`ctts` files still detect delay.
+    private static func populateStreamParametersBeforeProbe(_ context: UnsafeMutablePointer<AVFormatContext>) -> PreProbeResult {
+        let count = Int(context.pointee.nb_streams)
+        var pending: [Int: AVCodecID] = [:]
+        for index in 0..<count {
+            guard let stream = context.pointee.streams[index], let codecpar = stream.pointee.codecpar else { continue }
+            let par = codecpar.pointee
+            guard par.codec_type == AVMEDIA_TYPE_VIDEO,
+                  par.format == AV_PIX_FMT_NONE.rawValue,
+                  par.width > 0, par.height > 0 else { continue }
+            if par.codec_id == AV_CODEC_ID_H264, par.extradata_size >= 8, par.extradata != nil {
+                pending[index] = AV_CODEC_ID_H264
+            } else if par.codec_id == AV_CODEC_ID_VP9 {
+                pending[index] = AV_CODEC_ID_VP9
+            }
+        }
+        guard !pending.isEmpty, context.pointee.pb != nil else { return PreProbeResult() }
+        let savedPos = avio_tell(context.pointee.pb)
+        var packet = av_packet_alloc()
+        defer { av_packet_free(&packet) }
+        guard let packet else { return PreProbeResult() }
+        var h264Samples: [Int: [Data]] = [:]
+        var h264HasCTTS: Set<Int> = []
+        var result = PreProbeResult()
+        let h264PeekLimit = 16
+        let nopts = reel_av_nopts()
+        for _ in 0..<128 where !pending.isEmpty {
+            let status = av_read_frame(context, packet)
+            guard status >= 0 else { break }
+            defer { av_packet_unref(packet) }
+            let index = Int(packet.pointee.stream_index)
+            guard let codecID = pending[index],
+                  let stream = context.pointee.streams[index],
+                  let codecpar = stream.pointee.codecpar,
+                  let data = packet.pointee.data, packet.pointee.size >= 6 else { continue }
+            switch codecID {
+            case AV_CODEC_ID_H264:
+                let pts = packet.pointee.pts
+                let dts = packet.pointee.dts
+                if pts != nopts, dts != nopts, pts != dts {
+                    h264HasCTTS.insert(index)
+                }
+                h264Samples[index, default: []].append(Data(bytes: data, count: Int(packet.pointee.size)))
+                if (h264Samples[index]?.count ?? 0) >= h264PeekLimit {
+                    pending.removeValue(forKey: index)
+                }
+            case AV_CODEC_ID_VP9:
+                let raw = UnsafeRawBufferPointer(start: data, count: Int(packet.pointee.size))
+                if let header = FormatDescriptionBuilder.parseVP9KeyframeHeader(raw), header.pixelFormat != AV_PIX_FMT_NONE {
+                    codecpar.pointee.format = header.pixelFormat.rawValue
+                    if codecpar.pointee.profile == AV_PROFILE_UNKNOWN { codecpar.pointee.profile = header.profile }
+                    if codecpar.pointee.color_space == AVCOL_SPC_UNSPECIFIED { codecpar.pointee.color_space = header.color.matrix }
+                    if codecpar.pointee.color_range == AVCOL_RANGE_UNSPECIFIED { codecpar.pointee.color_range = header.color.range }
+                    pending.removeValue(forKey: index)
+                }
+            default:
+                pending.removeValue(forKey: index)
+            }
+        }
+        for (index, packets) in h264Samples where index < count {
+            guard let codecpar = context.pointee.streams[index]?.pointee.codecpar else { continue }
+            if let parsed = FormatDescriptionBuilder.parseStreamHeader(codecID: AV_CODEC_ID_H264, parameters: codecpar, packets: packets),
+               parsed.pixelFormat != AV_PIX_FMT_NONE {
+                codecpar.pointee.format = parsed.pixelFormat.rawValue
+                if codecpar.pointee.video_delay == 0, parsed.videoDelay > 0 {
+                    codecpar.pointee.video_delay = parsed.videoDelay
+                }
+                if codecpar.pointee.field_order == AV_FIELD_UNKNOWN, parsed.fieldOrder != AV_FIELD_UNKNOWN {
+                    codecpar.pointee.field_order = parsed.fieldOrder
+                }
+                if codecpar.pointee.color_primaries == AVCOL_PRI_UNSPECIFIED {
+                    codecpar.pointee.color_primaries = parsed.color.primaries
+                }
+                if codecpar.pointee.color_trc == AVCOL_TRC_UNSPECIFIED {
+                    codecpar.pointee.color_trc = parsed.color.transfer
+                }
+                if codecpar.pointee.color_space == AVCOL_SPC_UNSPECIFIED {
+                    codecpar.pointee.color_space = parsed.color.matrix
+                }
+                if codecpar.pointee.color_range == AVCOL_RANGE_UNSPECIFIED {
+                    codecpar.pointee.color_range = parsed.color.range
+                }
+                result.parsedH264[index] = parsed
+                let profile = codecpar.pointee.profile
+                let baselineOnly = profile == AV_PROFILE_H264_BASELINE || profile == AV_PROFILE_H264_CONSTRAINED_BASELINE
+                if codecpar.pointee.video_delay > 0 || h264HasCTTS.contains(index) || baselineOnly {
+                    result.skipFrameStreams.insert(index)
+                }
+            }
+        }
+        // Rewind to the start of the stream data so avformat_find_stream_info sees packet 0.
+        if avformat_seek_file(context, -1, Int64.min, 0, Int64.max, AVSEEK_FLAG_BACKWARD) < 0, savedPos >= 0 {
+            _ = avio_seek(context.pointee.pb, savedPos, SEEK_SET)
+            avformat_flush(context)
+        }
+        return result
     }
 
     // MARK: Open failures (design section 7.10)

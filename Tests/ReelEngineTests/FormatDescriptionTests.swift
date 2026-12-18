@@ -171,4 +171,65 @@ import Testing
         #expect(Self.extensionValue(description, kCMFormatDescriptionExtension_PixelAspectRatio) == nil)
         #expect(format.pixelAspect == Rational(1, 1))
     }
+
+    @Test func headerColorProbeReadsInBandColourAndSEIWithoutContainerMetadata() throws {
+        // Strip container-level colour and side data from a copy of codecpar so probeColor must
+        // read VUI, SEI 137/144, AV1 sequence header and VP9 uncompressed header directly.
+        let checks: [(url: URL, primaries: AVColorPrimaries?, transfer: AVColorTransferCharacteristic?, matrix: AVColorSpace, hasHDR: Bool)] = [
+            (try Fixture.hdr10.url(), AVCOL_PRI_BT2020, AVCOL_TRC_SMPTE2084, AVCOL_SPC_BT2020_NCL, true),
+            (try HDRFixture.pqAV1.url(), AVCOL_PRI_BT2020, AVCOL_TRC_SMPTE2084, AVCOL_SPC_BT2020_NCL, false),
+            (try HDRFixture.pqVP9.url(), nil, nil, AVCOL_SPC_BT2020_NCL, false),
+            (try HDRFixture.sdrH264.url(), AVCOL_PRI_BT709, AVCOL_TRC_BT709, AVCOL_SPC_BT709, false),
+        ]
+        for check in checks {
+            let source = try MediaSource(url: check.url)
+            let index = try #require(source.videoStreamIndex)
+            let stream = try #require(source.stream(index))
+            var packets: [Packet] = []
+            while packets.count < 4, let packet = try source.readPacket() {
+                if packet.streamIndex == index { packets.append(packet) }
+            }
+            var stripped = avcodec_parameters_alloc()
+            defer { avcodec_parameters_free(&stripped) }
+            let par = try #require(stripped)
+            #expect(avcodec_parameters_copy(par, stream.pointee.codecpar) >= 0)
+            par.pointee.color_primaries = AVCOL_PRI_UNSPECIFIED
+            par.pointee.color_trc = AVCOL_TRC_UNSPECIFIED
+            par.pointee.color_space = AVCOL_SPC_UNSPECIFIED
+            par.pointee.color_range = AVCOL_RANGE_UNSPECIFIED
+            av_packet_side_data_free(&par.pointee.coded_side_data, &par.pointee.nb_coded_side_data)
+
+            let probed = try #require(FormatDescriptionBuilder.probeColor(parameters: par, packets: packets), "\(check.url.lastPathComponent)")
+            if let primaries = check.primaries { #expect(probed.primaries == primaries, "\(check.url.lastPathComponent)") }
+            if let transfer = check.transfer { #expect(probed.transfer == transfer, "\(check.url.lastPathComponent)") }
+            #expect(probed.matrix == check.matrix, "\(check.url.lastPathComponent)")
+            if check.hasHDR {
+                #expect(probed.masteringDisplay != nil && probed.contentLightLevel != nil, "\(check.url.lastPathComponent)")
+            }
+        }
+    }
+
+    @Test func h264ParserExtractsPixelFormatFromFirstPacketWhenFormatIsUnspecified() throws {
+        let source = try MediaSource(url: Fixture.h264.url())
+        let index = try #require(source.videoStreamIndex)
+        let stream = try #require(source.stream(index))
+        var firstPacket: Packet?
+        while let packet = try source.readPacket() {
+            if packet.streamIndex == index {
+                firstPacket = packet
+                break
+            }
+        }
+        let packet = try #require(firstPacket)
+        var stripped = avcodec_parameters_alloc()
+        defer { avcodec_parameters_free(&stripped) }
+        let par = try #require(stripped)
+        #expect(avcodec_parameters_copy(par, stream.pointee.codecpar) >= 0)
+        par.pointee.format = AV_PIX_FMT_NONE.rawValue
+        par.pointee.video_delay = 0
+        let parsed = packet.data.withUnsafeBytes { raw in
+            FormatDescriptionBuilder.parseStreamHeader(codecID: AV_CODEC_ID_H264, parameters: par, packetBytes: raw)
+        }
+        #expect(parsed?.pixelFormat == AV_PIX_FMT_YUV420P)
+    }
 }
