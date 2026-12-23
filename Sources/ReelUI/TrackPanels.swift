@@ -583,51 +583,58 @@ struct OnlineSubtitlePanelView: View {
         guard case .results = model.onlineSubtitleState else { return nil }
         let count = model.filteredOnlineSubtitles.count
         guard count > 0 else { return nil }
-        return "\(count) found"
+        return count >= OnlineSubtitles.maxDisplayedResults ? "First \(count)" : "\(count) found"
     }
 
     private var searchField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(ChromeStyle.secondaryText(colorScheme))
-            if reelShot {
-                Text(model.onlineSubtitleQuery.isEmpty ? "Title or release code" : model.onlineSubtitleQuery)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(model.onlineSubtitleQuery.isEmpty ? ChromeStyle.secondaryText(colorScheme) : Color.primary.opacity(0.9))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                TextField("Title or release code", text: $model.onlineSubtitleQuery)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5))
-                    .focused($queryFocused)
-                    .onSubmit { model.searchOnlineSubtitles() }
-                    .onExitCommand { model.closeOnlineSubtitles() }
-            }
-            if !model.onlineSubtitleQuery.isEmpty {
-                Button {
-                    model.onlineSubtitleQuery = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(ChromeStyle.secondaryText(colorScheme))
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(ChromeStyle.secondaryText(colorScheme))
+                if reelShot {
+                    Text(model.onlineSubtitleQuery.isEmpty ? "Movie or episode title" : model.onlineSubtitleQuery)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(model.onlineSubtitleQuery.isEmpty ? ChromeStyle.secondaryText(colorScheme) : Color.primary.opacity(0.9))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    TextField("Movie or episode title", text: $model.onlineSubtitleQuery)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                        .focused($queryFocused)
+                        .onSubmit { model.searchOnlineSubtitles() }
+                        .onExitCommand { model.closeOnlineSubtitles() }
                 }
-                .buttonStyle(.plain)
-                .help("Clear search")
-                .accessibilityLabel("Clear search")
+                if !model.onlineSubtitleQuery.isEmpty {
+                    Button {
+                        model.onlineSubtitleQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(ChromeStyle.secondaryText(colorScheme))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Clear search")
+                    .accessibilityLabel("Clear search")
+                }
             }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color.primary.opacity(0.08))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
+            )
+            Text("Sends title, file size and hash to OpenSubtitles and SubtitleCat.")
+                .font(.system(size: 10.5))
+                .foregroundStyle(ChromeStyle.secondaryText(colorScheme).opacity(0.85))
+                .lineLimit(1)
+                .padding(.horizontal, 2)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color.primary.opacity(0.08))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
-        )
     }
 
     @ViewBuilder
@@ -689,13 +696,16 @@ struct OnlineSubtitlePanelView: View {
         case .results:
             let items = model.filteredOnlineSubtitles
             if items.isEmpty {
+                let isBlankQuery = model.onlineSubtitleQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("No subtitles found.")
+                    Text(isBlankQuery ? "Type a title to search." : "No subtitles found.")
                         .font(.system(size: 12.5))
                         .foregroundStyle(ChromeStyle.secondaryText(colorScheme))
-                    Text("Try a shorter title or release code, then press Return.")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(ChromeStyle.secondaryText(colorScheme).opacity(0.82))
+                    if !isBlankQuery {
+                        Text("Try a shorter title, then press Return.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(ChromeStyle.secondaryText(colorScheme).opacity(0.82))
+                    }
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 10)
@@ -738,14 +748,15 @@ private struct LanguageFilterPill: View {
                 .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
                 .foregroundStyle(isSelected ? Color.primary.opacity(0.92) : ChromeStyle.secondaryText(colorScheme))
                 .lineLimit(1)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3.5)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
                 .background(
                     Capsule(style: .continuous)
                         .fill(Color.primary.opacity(isSelected ? 0.16 : 0.06))
                 )
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -763,12 +774,13 @@ private struct OnlineSubtitleRowView: View {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 1.5) {
                     HStack(spacing: 5) {
-                        Text(item.languageName)
-                            .font(.system(size: 13, weight: .medium))
+                        Text(item.title)
+                            .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(Color.primary.opacity(0.9))
                             .lineLimit(1)
+                            .truncationMode(.middle)
                         if item.isExactMatch {
-                            Text("Exact")
+                            Text("Matches this file")
                                 .font(.system(size: 9.5, weight: .semibold))
                                 .foregroundStyle(Color.primary.opacity(0.82))
                                 .padding(.horizontal, 5)
@@ -777,13 +789,13 @@ private struct OnlineSubtitleRowView: View {
                                     Capsule(style: .continuous)
                                         .fill(Color.primary.opacity(0.12))
                                 )
+                                .fixedSize()
                         }
                     }
-                    Text("\(item.provider.displayName) · \(item.title)")
+                    Text("\(item.languageName) \u{00B7} \(item.provider.displayName)")
                         .font(.system(size: 11.5))
                         .foregroundStyle(ChromeStyle.secondaryText(colorScheme))
                         .lineLimit(1)
-                        .truncationMode(.middle)
                 }
                 Spacer(minLength: 6)
                 if isDownloading {
@@ -812,6 +824,10 @@ private struct OnlineSubtitleRowView: View {
         .buttonStyle(.plain)
         .disabled(isDisabled)
         .onHover { hovering = $0 }
-        .accessibilityLabel("\(item.languageName), \(item.formatTag), \(item.provider.displayName), \(item.title)")
+        .help(item.title)
+        .accessibilityLabel(
+            "\(item.title), \(item.languageName), \(item.formatTag), \(item.provider.displayName)"
+                + (item.isExactMatch ? ", matches this file" : "")
+        )
     }
 }

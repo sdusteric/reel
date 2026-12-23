@@ -160,11 +160,17 @@ struct ControllerContext: Equatable {
 /// What the controller's buttons do beyond the model (window-level actions).
 public struct SceneActions {
     public var toggleFullscreen: () -> Void
+    public var openFile: () -> Void
     /// Whether a file drag is over the window; the empty state reacts to it.
     public var dropTarget: DropTargetState
 
-    public init(toggleFullscreen: @escaping () -> Void = {}, dropTarget: DropTargetState = DropTargetState()) {
+    public init(
+        toggleFullscreen: @escaping () -> Void = {},
+        openFile: @escaping () -> Void = {},
+        dropTarget: DropTargetState = DropTargetState()
+    ) {
         self.toggleFullscreen = toggleFullscreen
+        self.openFile = openFile
         self.dropTarget = dropTarget
     }
 }
@@ -345,7 +351,7 @@ struct ControllerView: View {
             }
             ChromeButton(
                 symbol: model.subtitlesAreOn ? "captions.bubble.fill" : "captions.bubble",
-                help: "Subtitles, \u{2303}\u{2318}S",
+                help: "Subtitles (Next track: \u{2303}\u{2318}S)",
                 enabled: model.hasMedia,
                 isOn: model.activePanel == .subtitles,
                 panel: .subtitles,
@@ -356,7 +362,7 @@ struct ControllerView: View {
             if buttons.audio {
                 ChromeButton(
                     symbol: "waveform",
-                    help: "Audio, \u{2303}\u{2318}A",
+                    help: "Audio (Next track: \u{2303}\u{2318}A)",
                     enabled: model.hasMedia,
                     isOn: model.activePanel == .audio,
                     panel: .audio,
@@ -500,7 +506,6 @@ struct ChromeButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: size, weight: .medium))
-                .contentTransition(.symbolEffect(.replace))
                 .foregroundStyle(glyphColor)
                 .frame(width: hitSize, height: hitSize)
                 .background(
@@ -625,7 +630,15 @@ struct VolumeSlider: View {
                     .onEnded { _ in model.chrome.setDragging(false) }
             )
         }
+        .accessibilityElement()
         .accessibilityLabel("Volume")
-        .accessibilityValue("\(Int(model.volume.rounded()))")
+        .accessibilityValue(model.isMuted ? "Muted" : "\(Int(model.volume.rounded())) percent")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: model.setVolume(min(100, model.volume + 5), showOSD: true)
+            case .decrement: model.setVolume(max(0, model.volume - 5), showOSD: true)
+            @unknown default: break
+            }
+        }
     }
 }

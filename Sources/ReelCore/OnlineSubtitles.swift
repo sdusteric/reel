@@ -71,10 +71,10 @@ public enum OnlineSubtitleError: Error, LocalizedError, Equatable, Sendable {
         switch self {
         case .offline: "Could not connect. Check your internet connection."
         case .timedOut: "The subtitle search timed out. Try again."
-        case .blocked: "The subtitle server refused the request."
-        case .invalidResponse: "Received an unreadable response from the subtitle server."
-        case .fileTooLarge: "The subtitle file is unexpectedly large."
-        case .invalidSubtitle: "The downloaded file is not a valid subtitle."
+        case .blocked: "The subtitle server refused the request. Try again later."
+        case .invalidResponse: "Received an unreadable response from the subtitle server. Try again."
+        case .fileTooLarge: "The subtitle file is too large to open. Pick another result."
+        case .invalidSubtitle: "This file isn't a subtitle Reel can read. Pick another result."
         case .saveFailed(let reason): "Could not save subtitle: \(reason)"
         }
     }

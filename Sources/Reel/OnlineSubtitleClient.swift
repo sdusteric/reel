@@ -41,7 +41,6 @@ nonisolated final class OnlineSubtitleClient: OnlineSubtitleSearching, @unchecke
 
         var collected: [OnlineSubtitleResult] = []
         var firstError: OnlineSubtitleError?
-        var succeeded = false
 
         await withTaskGroup(of: Result<[OnlineSubtitleResult], OnlineSubtitleError>.self) { group in
             if let hashInfo,
@@ -58,7 +57,6 @@ nonisolated final class OnlineSubtitleClient: OnlineSubtitleSearching, @unchecke
             for await outcome in group {
                 switch outcome {
                 case .success(let items):
-                    succeeded = true
                     collected.append(contentsOf: items)
                 case .failure(let error):
                     if firstError == nil { firstError = error }
@@ -66,7 +64,7 @@ nonisolated final class OnlineSubtitleClient: OnlineSubtitleSearching, @unchecke
             }
         }
 
-        if !succeeded, let firstError {
+        if collected.isEmpty, let firstError {
             throw firstError
         }
         let ranked = OnlineSubtitles.rank(collected, preferredLanguages: preferredLanguages)

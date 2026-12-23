@@ -49,35 +49,44 @@ enum EmptyStateStyle {
 struct EmptyStateView: View {
     var dropTarget = DropTargetState()
     var hasMedia = false
+    var openFile: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let highlighted = EmptyStateStyle.isHighlighted(targeted: dropTarget.isDropTargeted, hasMedia: hasMedia)
         ZStack {
             Color.black
+                .allowsHitTesting(false)
             VStack(spacing: 0) {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color.white.opacity(highlighted ? EmptyStateStyle.targetedFill : EmptyStateStyle.restFill))
-                    .overlay(
+                Button(action: openFile) {
+                    VStack(spacing: 0) {
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .strokeBorder(
-                                highlighted ? Color.accentColor.opacity(EmptyStateStyle.targetedRingOpacity) : Color.white.opacity(EmptyStateStyle.restRing),
-                                lineWidth: 0.5
+                            .fill(Color.white.opacity(highlighted ? EmptyStateStyle.targetedFill : EmptyStateStyle.restFill))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .strokeBorder(
+                                        highlighted ? Color.accentColor.opacity(EmptyStateStyle.targetedRingOpacity) : Color.white.opacity(EmptyStateStyle.restRing),
+                                        lineWidth: 0.5
+                                    )
                             )
-                    )
-                    .overlay(
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 22, weight: .medium))
-                            .foregroundStyle(Color.white.opacity(0.62))
-                    )
-                    .frame(width: 60, height: 60)
-                    .scaleEffect(EmptyStateStyle.scale(highlighted: highlighted, reduceMotion: reduceMotion))
-                    .animation(Motion.dropTarget(targeted: highlighted, reduceMotion: reduceMotion), value: highlighted)
-                    .padding(.bottom, 18)
-                Text("Open a video")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.78))
-                    .padding(.bottom, 6)
+                            .overlay(
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 22, weight: .medium))
+                                    .foregroundStyle(Color.white.opacity(0.62))
+                            )
+                            .frame(width: 60, height: 60)
+                            .scaleEffect(EmptyStateStyle.scale(highlighted: highlighted, reduceMotion: reduceMotion))
+                            .animation(Motion.dropTarget(targeted: highlighted, reduceMotion: reduceMotion), value: highlighted)
+                            .padding(.bottom, 18)
+                        Text("Open a video")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Color.white.opacity(0.78))
+                            .padding(.bottom, 6)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open a video")
                 HStack(spacing: 5) {
                     Text("Drop a file here or press")
                     Text("\u{2318}O")

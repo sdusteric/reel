@@ -129,16 +129,17 @@ private struct OSDButton: View {
     }
 }
 
-/// A small spinning arc, drawn so it renders without AppKit.
+/// A small spinning arc, drawn so it renders without AppKit. Under Reduce Motion it stays still.
 struct ProgressRing: View {
     @State private var spinning = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Circle()
             .trim(from: 0, to: 0.7)
             .stroke(Color.primary.opacity(0.7), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-            .rotationEffect(.degrees(spinning ? 360 : 0))
-            .animation(.linear(duration: 0.9).repeatForever(autoreverses: false), value: spinning)
+            .rotationEffect(.degrees(!reduceMotion && spinning ? 360 : 0))
+            .animation(reduceMotion ? nil : .linear(duration: 0.9).repeatForever(autoreverses: false), value: spinning)
             .onAppear { spinning = true }
     }
 }

@@ -54,6 +54,7 @@ struct SubtitleSearchBar: View {
                 .buttonStyle(.plain)
                 .disabled(model.subtitleSearchMatches.isEmpty)
                 .help("Previous match")
+                .accessibilityLabel("Previous match")
                 Button { model.stepSubtitleSearch(forward: true) } label: {
                     Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
                         .frame(width: 22, height: 22)
@@ -61,12 +62,14 @@ struct SubtitleSearchBar: View {
                 .buttonStyle(.plain)
                 .disabled(model.subtitleSearchMatches.isEmpty)
                 .help("Next match")
+                .accessibilityLabel("Next match")
                 Button { model.closeSubtitleSearch() } label: {
                     Image(systemName: "xmark").font(.system(size: 10.5, weight: .semibold))
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.plain)
                 .help("Close (Esc)")
+                .accessibilityLabel("Close subtitle search")
             }
             .foregroundStyle(Color.primary.opacity(0.85))
         }
@@ -75,35 +78,41 @@ struct SubtitleSearchBar: View {
     }
 
     private var matchList: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 2) {
-                ForEach(Array(model.subtitleSearchMatches.enumerated()), id: \.offset) { index, cue in
-                    let selected = model.subtitleSearchIndex == index
-                    Button {
-                        model.jumpToSubtitleMatch(at: index)
-                    } label: {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(TimeFormat.clock(cue.start, duration: model.duration))
-                                .font(.system(size: 11.5).monospacedDigit())
-                                .foregroundStyle(ChromeStyle.secondaryText(colorScheme))
-                                .frame(width: 48, alignment: .leading)
-                            Text(cue.text.replacingOccurrences(of: "\n", with: " "))
-                                .font(.system(size: 12))
-                                .foregroundStyle(Color.primary.opacity(0.9))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                            Spacer(minLength: 0)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(model.subtitleSearchMatches.enumerated()), id: \.offset) { index, cue in
+                        let selected = model.subtitleSearchIndex == index
+                        Button {
+                            model.jumpToSubtitleMatch(at: index)
+                        } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(TimeFormat.clock(cue.start, duration: model.duration))
+                                    .font(.system(size: 11.5).monospacedDigit())
+                                    .foregroundStyle(ChromeStyle.secondaryText(colorScheme))
+                                    .frame(width: 48, alignment: .leading)
+                                Text(cue.text.replacingOccurrences(of: "\n", with: " "))
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Color.primary.opacity(0.9))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: PanelMetrics.rowRadius, style: .continuous)
+                                    .fill(selected ? Color.primary.opacity(0.12) : .clear)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: PanelMetrics.rowRadius, style: .continuous))
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(
-                            RoundedRectangle(cornerRadius: PanelMetrics.rowRadius, style: .continuous)
-                                .fill(selected ? Color.primary.opacity(0.12) : .clear)
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: PanelMetrics.rowRadius, style: .continuous))
+                        .buttonStyle(.plain)
+                        .id(index)
                     }
-                    .buttonStyle(.plain)
                 }
+            }
+            .onChange(of: model.subtitleSearchIndex) { _, target in
+                if let target { proxy.scrollTo(target, anchor: .center) }
             }
         }
         .frame(maxHeight: Self.maxListHeight)
@@ -112,7 +121,7 @@ struct SubtitleSearchBar: View {
     private var statusText: String? {
         let trimmed = model.subtitleSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         if model.subtitleSearchCues.isEmpty {
-            return trimmed.isEmpty ? "No text subtitles" : "No matches"
+            return "No text subtitles in this track"
         }
         guard !trimmed.isEmpty else { return nil }
         let count = model.subtitleSearchMatches.count

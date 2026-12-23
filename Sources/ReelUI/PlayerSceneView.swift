@@ -60,9 +60,8 @@ public struct PlayerSceneView<Surface: View>: View {
                 SubtitleOverlay(model: model, windowSize: size, controllerFrame: showsEmptyState ? nil : frame, shot: subtitle)
                     .frame(width: size.width, height: size.height)
                 if showsEmptyState {
-                    EmptyStateView(dropTarget: actions.dropTarget, hasMedia: model.hasMedia)
+                    EmptyStateView(dropTarget: actions.dropTarget, hasMedia: model.hasMedia, openFile: actions.openFile)
                         .frame(width: size.width, height: size.height)
-                        .allowsHitTesting(false)
                 }
                 if model.problem != nil, !model.hasMedia {
                     TitleBar(title: model.title ?? "")

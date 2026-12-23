@@ -257,7 +257,6 @@ struct MiniButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: box * MiniPlayerLayout.symbolFill, weight: .medium))
-                .contentTransition(.symbolEffect(.replace))
                 .foregroundStyle(Color.white.opacity(MiniPlayerLayout.glyphOpacity))
                 .shadow(color: .black.opacity(0.45), radius: 1, y: 1)
                 .frame(width: hit, height: hit)
@@ -352,7 +351,16 @@ struct MiniSeekBar: View {
             .animation(Motion.seekTrack(reduceMotion: reduceMotion), value: isActive)
             .accessibilityElement()
             .accessibilityLabel("Seek")
-            .accessibilityValue(model.elapsedLabel)
+            .accessibilityValue(
+                model.duration.map { "\(model.elapsedLabel) of \(TimeFormat.clock($0, duration: $0))" } ?? model.elapsedLabel
+            )
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: model.seek(by: 10)
+                case .decrement: model.seek(by: -10)
+                @unknown default: break
+                }
+            }
             label(model.trailingLabel)
         }
         .frame(height: MiniPlayerLayout.barHeight)

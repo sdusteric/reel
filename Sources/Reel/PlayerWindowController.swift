@@ -61,7 +61,11 @@ final class PlayerWindowController: NSWindowController, NSWindowDelegate, Player
         window.delegate = self
 
         let dropTarget = DropTargetState()
-        let actions = SceneActions(toggleFullscreen: { [weak self] in self?.toggleFullscreen() }, dropTarget: dropTarget)
+        let actions = SceneActions(
+            toggleFullscreen: { [weak self] in self?.toggleFullscreen() },
+            openFile: { [weak self] in self?.openDocument() },
+            dropTarget: dropTarget
+        )
         let content = PlayerContentView(model: model, actions: actions, commandTarget: self)
         let open: (URL) -> Void = { [weak self] url in self?.open(url) }
         let useSubtitle: (URL) -> Void = { [weak model] url in model?.useSubtitleFile(url) }

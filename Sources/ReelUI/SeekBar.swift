@@ -109,7 +109,16 @@ struct SeekBar: View {
         .animation(Motion.seekTrack(reduceMotion: reduceMotion), value: isActive)
         .accessibilityElement()
         .accessibilityLabel("Seek")
-        .accessibilityValue(model.elapsedLabel)
+        .accessibilityValue(
+            model.duration.map { "\(model.elapsedLabel) of \(TimeFormat.clock($0, duration: $0))" } ?? model.elapsedLabel
+        )
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: model.seek(by: 10)
+            case .decrement: model.seek(by: -10)
+            @unknown default: break
+            }
+        }
     }
 
     private func currentInteraction() -> SeekBarInteraction {
